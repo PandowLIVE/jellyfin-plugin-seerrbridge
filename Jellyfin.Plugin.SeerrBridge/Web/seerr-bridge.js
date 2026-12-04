@@ -7,7 +7,7 @@
     'use strict';
 
     if (window.__seerrBridge) return;
-    window.__seerrBridge = { version: '1.3.0' };
+    window.__seerrBridge = { version: '1.4.0' };
 
     const S = { UNKNOWN: 1, PENDING: 2, PROCESSING: 3, PARTIAL: 4, AVAILABLE: 5, BLOCKED: 6, DELETED: 7 };
     const TICK_MS = 500;
@@ -32,6 +32,24 @@
 .sb-card .cardOverlayContainer { display: flex; align-items: center; justify-content: center; }
 .sb-card .cardOverlayButton[disabled] { opacity: .55; cursor: default; }
 .sb-note { opacity: .7; padding: .5em 0 1.5em; }
+.sb-hub-tabs { margin: .5em 0 1em; }
+.sb-hub-tabs .emby-tabs-slider { display: flex; gap: .25em; }
+.sb-hub-search { margin-bottom: 1em; }
+.sb-more { margin: 1em 0 2em; }
+.sb-req-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5em; }
+.sb-req-scope { display: flex; gap: .4em; padding: 0 !important; }
+.sb-req-scope .emby-button { margin: 0; }
+.sb-req-summary { margin: -.3em 0 1em; }
+.sb-req { align-items: flex-start; }
+.sb-req .sb-req-img { width: 4.5em; height: 6.75em; flex: 0 0 auto; background-size: cover; background-position: center; border-radius: .2em; }
+.sb-req h3 { margin: 0 0 .2em; font-size: 1.1em; font-weight: 500; }
+.sb-req-state { display: flex; align-items: center; gap: .35em; margin-top: .3em; }
+.sb-req-state .material-icons { font-size: 1.1em; }
+.sb-dl { margin-top: .5em; max-width: 40em; }
+.sb-dl .sb-progress { position: relative; height: .35em; border-radius: .2em; overflow: hidden; }
+.sb-dl .sb-progress .itemProgressBarForeground { height: 100%; }
+.sb-dl-facts { margin-top: .35em; }
+.sb-req-actions { display: flex; align-items: center; }
 .sb-modal { position: fixed; inset: 0; z-index: 1100; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.6); }
 .sb-modal .sb-dialog { position: relative; width: min(960px, 94vw); max-height: 90vh; overflow: auto; }
 .sb-hero { position: relative; background: center / cover no-repeat; }
@@ -249,8 +267,9 @@
      */
     function card(m, opts) {
         opts = opts || {};
+        const shape = opts.shape || 'overflowPortrait';
         const attrs = {
-            class: 'card overflowPortraitCard' + (isHoverLayout() ? ' card-hoverable' : '') + ' card-withuserdata sb-card',
+            class: 'card ' + shape + 'Card' + (isHoverLayout() ? ' card-hoverable' : '') + ' card-withuserdata sb-card',
             'data-index': opts.index != null ? opts.index : 0,
             'data-prefix': '',
             'data-sb': key(m),
@@ -269,7 +288,7 @@
         const node = h('div', attrs,
             h('div', { class: 'cardBox cardBox-bottompadded' },
                 h('div', { class: 'cardScalable' },
-                    h('div', { class: 'cardPadder cardPadder-overflowPortrait' }),
+                    h('div', { class: 'cardPadder cardPadder-' + shape }),
                     cardImage(m),
                     opts.noOverlay ? null : h('div', { class: 'cardOverlayContainer' }, actionButton(m, 'icon'))),
                 opts.noFooter ? null : h('div', { class: 'cardFooter' },
@@ -285,11 +304,12 @@
         return node;
     }
 
-    function placeholders(n) {
-        return Array.from({ length: n }, (_, i) => h('div', { class: 'card overflowPortraitCard sb-placeholder', 'data-index': i },
+    function placeholders(n, shape) {
+        shape = shape || 'overflowPortrait';
+        return Array.from({ length: n }, (_, i) => h('div', { class: 'card ' + shape + 'Card sb-placeholder', 'data-index': i },
             h('div', { class: 'cardBox cardBox-bottompadded' },
                 h('div', { class: 'cardScalable' },
-                    h('div', { class: 'cardPadder cardPadder-overflowPortrait' }),
+                    h('div', { class: 'cardPadder cardPadder-' + shape }),
                     h('div', { class: 'cardImageContainer cardContent defaultCardBackground defaultCardBackground' + (1 + (i % 5)) })),
                 h('div', { class: 'cardFooter' }, h('div', { class: 'cardText cardTextCentered' }, ' ')))));
     }
@@ -483,6 +503,7 @@
             const content = page.querySelector('.detailPageSecondaryContainer');
             return content ? { container: content } : null;
         }
+        if (kind === 'hub') return { container: page };
         if (kind === 'search') {
             const results = page.querySelector('.searchResults');
             return results ? { after: results } : { container: page.querySelector('.padded-top, .content-primary') || page };
@@ -503,6 +524,7 @@
 
     function tick() {
         if (!cfg || !cfg.configured) return;
+        ensureNavigation();
         const page = activePage();
         if (!page) return;
         const r = route();
@@ -510,7 +532,12 @@
         let kind = null;
         let pageKey = null;
         let arg = null;
-        if ((r.path === 'home' || r.path === '') && cfg.homeRows) {
+        if (r.path === HUB_ROUTE && cfg.hub) {
+            if (page.id !== 'fallbackPage') return; // wait for jellyfin-web to render its page for this route
+            arg = r.params.get('tab') === 'requests' ? 'requests' : 'discover';
+            kind = 'hub'; pageKey = 'hub:' + arg;
+            setHubTitle(arg);
+        } else if ((r.path === 'home' || r.path === '') && cfg.homeRows) {
             kind = 'home'; pageKey = 'home';
         } else if ((r.path === 'details' || r.path === 'item') && cfg.details && r.params.get('id')) {
             kind = 'details'; arg = r.params.get('id'); pageKey = 'details:' + arg;
@@ -539,11 +566,303 @@
         };
 
         try {
-            if (kind === 'home') renderHome(add);
+            if (kind === 'hub') renderHub(add, page, arg);
+            else if (kind === 'home') renderHome(add);
             else if (kind === 'search') renderSearch(add, arg);
             else if (kind === 'details') renderDetails(add, arg).catch((e) => console.warn('[SeerrBridge]', e));
         } catch (e) {
             console.warn('[SeerrBridge]', e);
+        }
+    }
+
+    // ------------------------------------------------------------------ Discover & Requests page (#/seerr)
+    //
+    // jellyfin-web renders unknown routes with its own "Page not found" page (#fallbackPage): a real native page
+    // with header, back button and theming. On #/seerr we hide its message and render our content inside it.
+
+    const HUB_ROUTE = 'seerr';
+    const hub = { timer: null, query: sessionStorage.getItem('sb-hub-q') || '', scope: 'mine', take: 20 };
+
+    function fmtBytes(n) {
+        if (n == null) return '';
+        const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+        let i = 0;
+        while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
+        return (n >= 100 || i === 0 ? n.toFixed(0) : n.toFixed(1)) + ' ' + u[i];
+    }
+
+    function fmtDuration(sec) {
+        if (sec == null || !isFinite(sec)) return '';
+        sec = Math.round(sec);
+        if (sec < 60) return sec + ' s';
+        const m = Math.round(sec / 60);
+        if (m < 60) return m + ' min';
+        const hrs = Math.floor(m / 60);
+        if (hrs < 24) return hrs + ' h ' + String(m % 60).padStart(2, '0') + ' min';
+        return Math.floor(hrs / 24) + ' d ' + (hrs % 24) + ' h';
+    }
+
+    function fmtAgo(iso) {
+        const t = Date.parse(iso);
+        if (!t) return '';
+        const rtf = new Intl.RelativeTimeFormat(navigator.language, { numeric: 'auto' });
+        const s = (t - Date.now()) / 1000;
+        const steps = [[60, 'second'], [3600, 'minute', 60], [86400, 'hour', 3600], [604800, 'day', 86400], [2629800, 'week', 604800], [Infinity, 'month', 2629800]];
+        for (const [limit, unit, div] of steps) {
+            if (Math.abs(s) < limit) return rtf.format(Math.round(s / (div || 1)), unit);
+        }
+        return '';
+    }
+
+    function fmtEta(iso) {
+        const t = Date.parse(iso);
+        if (!t) return '';
+        const d = new Date(t);
+        const sameDay = d.toDateString() === new Date().toDateString();
+        return sameDay ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            : d.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    }
+
+    function hubTabs(active) {
+        const tab = (id, label) => h('button', {
+            type: 'button',
+            class: 'emby-tab-button emby-button' + (active === id ? ' emby-tab-button-active' : ''),
+            onclick: () => { location.hash = '#/' + HUB_ROUTE + '?tab=' + id; },
+        }, h('div', { class: 'emby-button-foreground' }, label));
+        return h('div', { class: 'sb-hub-tabs padded-left padded-right' },
+            h('div', { class: 'emby-tabs-slider' }, tab('discover', 'Discover'), tab('requests', 'Requests')));
+    }
+
+    // ---- Discover tab: search bar + results grid, or discovery rows when the search is empty
+
+    function renderDiscover(add) {
+        const input = h('input', { type: 'text', class: 'searchfields-txtSearch emby-input', placeholder: 'Search movies & series to request…', autocomplete: 'off', 'aria-label': 'Search Seerr' });
+        input.value = hub.query;
+        add(h('div', { class: 'padded-left padded-right searchFields sb-hub-search' },
+            h('div', { class: 'searchFieldsInner flex align-items-center justify-content-center' },
+                h('span', { class: 'searchfields-icon material-icons search', 'aria-hidden': 'true' }),
+                h('div', { class: 'inputContainer flex-grow', style: 'margin-bottom:0' }, input))));
+
+        const results = h('div', { class: 'sb-hub-results' });
+        add(results);
+
+        let timer = null;
+        let seq = 0;
+        const show = () => {
+            const q = input.value.trim();
+            hub.query = q;
+            sessionStorage.setItem('sb-hub-q', q);
+            const my = ++seq;
+            results.replaceChildren();
+            if (!q) {
+                if (cfg.forYou) results.append(row('Recommended for you', forYouLoader, { quiet: true }));
+                results.append(
+                    row('Trending', () => bridge('Discover/trending'), { filter: notInLibrary }),
+                    row('Popular movies', () => bridge('Discover/movies'), { filter: notInLibrary }),
+                    row('Popular series', () => bridge('Discover/tv'), { filter: notInLibrary }),
+                    row('Coming soon', () => bridge('Discover/upcoming'), { quiet: true }));
+                return;
+            }
+            const grid = h('div', { class: 'itemsContainer vertical-wrap padded-left padded-right' }, placeholders(12, 'portrait'));
+            const more = h('button', { type: 'button', class: 'emby-button raised sb-more hide' }, h('span', null, 'More results'));
+            results.append(h('div', { class: 'verticalSection sb-section' },
+                h('h2', { class: 'sectionTitle sectionTitle-cards padded-left padded-right' }, 'Results for “' + q + '”'),
+                grid, h('div', { class: 'padded-left padded-right' }, more)));
+            let page = 1;
+            const load = (first) => Promise.all([bridge('Search', { query: q, page }, 2 * 60e3), refreshStorage()]).then(([data]) => {
+                if (my !== seq) return;
+                const items = (data && data.results) || [];
+                const cards = items.map((m, index) => card(m, { index, shape: 'portrait' }));
+                if (first) grid.replaceChildren(...(cards.length ? cards : [h('div', { class: 'sb-note' }, 'No results on Seerr for “' + q + '”.')]));
+                else grid.append(...cards);
+                more.classList.toggle('hide', !(data && data.totalPages > page));
+            }).catch((e) => { if (my === seq) grid.replaceChildren(h('div', { class: 'sb-note' }, 'Seerr: ' + e.message)); });
+            more.onclick = () => { page++; load(false); };
+            load(true);
+        };
+        input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(show, SEARCH_DEBOUNCE_MS); });
+        input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(timer); show(); } });
+        show();
+        setTimeout(() => input.focus(), 50);
+    }
+
+    // ---- Requests tab: latest requests, status, download progress, speed and time left
+
+    function requestState(r) {
+        if (r.status === 3) return ['Declined', 'block'];
+        if (r.status === 4) return ['Failed', 'error_outline'];
+        if (r.mediaStatus === S.AVAILABLE) return ['Available', 'check'];
+        if (r.downloads.length) return ['Downloading', 'file_download'];
+        if (r.status === 1) return ['Waiting for approval', 'schedule'];
+        if (r.mediaStatus === S.PARTIAL) return ['Partially available', 'check'];
+        if (r.status === 5) return ['Completed', 'check'];
+        return ['Searching for a release', 'search'];
+    }
+
+    function progressBar(p) {
+        return h('div', { class: 'itemProgressBar sb-progress' },
+            h('div', { class: 'itemProgressBarForeground', style: 'width:' + (Math.max(0, Math.min(1, p || 0)) * 100).toFixed(1) + '%' }));
+    }
+
+    function downloadBlock(r) {
+        if (!r.downloads.length) return null;
+        const total = r.downloads.reduce((a, d) => a + (d.size || 0), 0);
+        const left = r.downloads.reduce((a, d) => a + (d.sizeLeft || 0), 0);
+        const speed = r.downloads.reduce((a, d) => a + (d.speedBps || 0), 0);
+        const secs = Math.max(0, ...r.downloads.map((d) => d.timeLeftSec || 0));
+        const eta = r.downloads.map((d) => d.eta).filter(Boolean).sort().pop();
+        const p = total ? 1 - left / total : 0;
+        const stalled = r.downloads.every((d) => d.status && !/download/i.test(d.status));
+        const facts = [
+            Math.round(p * 100) + '%',
+            fmtBytes(total - left) + ' / ' + fmtBytes(total),
+            speed ? fmtBytes(speed) + '/s' : (stalled ? r.downloads[0].status : null),
+            secs ? fmtDuration(secs) + ' left' : null,
+            eta && secs ? 'done ~' + fmtEta(eta) : null,
+        ].filter(Boolean).join(' · ');
+        const eps = r.downloads.map((d) => d.episode).filter(Boolean);
+        return h('div', { class: 'sb-dl' },
+            progressBar(p),
+            h('div', { class: 'listItemBodyText secondary sb-dl-facts' }, facts),
+            eps.length ? h('div', { class: 'listItemBodyText secondary' }, eps.slice(0, 6).join(', ') + (eps.length > 6 ? ' +' + (eps.length - 6) : '')) : null);
+    }
+
+    function requestItem(r, onChange) {
+        const [label, ic] = requestState(r);
+        const what = r.mediaType === 'tv'
+            ? (r.seasons.length ? (r.seasons.length === 1 ? 'Season ' + r.seasons[0] : 'Seasons ' + r.seasons.join(', ')) : 'Series')
+            : 'Movie';
+        const meta = [what, hub.scope === 'all' && r.requestedBy ? 'requested by ' + r.requestedBy : null, fmtAgo(r.createdAt)].filter(Boolean).join(' · ');
+
+        const actions = h('div', { class: 'listViewUserDataButtons sb-req-actions' });
+        if (r.jellyfinId && (r.mediaStatus === S.AVAILABLE || r.mediaStatus === S.PARTIAL)) {
+            actions.append(h('button', { type: 'button', class: 'paper-icon-button-light', title: 'Open in library', onclick: () => goToItem(r.jellyfinId) }, icon('play_arrow')));
+        }
+        if (r.canCancel) {
+            actions.append(h('button', {
+                type: 'button', class: 'paper-icon-button-light', title: 'Cancel request',
+                onclick: async (e) => {
+                    const btn = e.currentTarget;
+                    if (!confirm('Cancel the request for “' + r.title + '”?')) return;
+                    btn.disabled = true;
+                    try { await call('SeerrBridge/Requests/' + r.requestId + '/Cancel', null, 'POST'); memo.clear(); toast('Request cancelled'); onChange(); }
+                    catch (err) { btn.disabled = false; toast(err.message, 'err'); }
+                },
+            }, icon('close')));
+        }
+
+        const image = h('div', {
+            class: 'listItemImage listItemImage-large sb-req-img' + (r.poster ? '' : ' defaultCardBackground defaultCardBackground' + (1 + (r.tmdbId % 5))),
+            style: r.poster ? 'background-image:url("' + r.poster + '")' : null,
+        });
+        const item = h('div', {
+            class: 'listItem listItem-border sb-req', 'data-sb': r.mediaType + ':' + r.tmdbId, 'data-sb-request': r.requestId,
+            'data-sb-state': label.toLowerCase().replace(/\s+/g, '-'),
+        },
+        image,
+        h('div', { class: 'listItemBody' },
+            h('h3', { class: 'listItemBodyText' }, h('bdi', null, r.title), r.year ? h('span', { class: 'secondary' }, ' (' + r.year + ')') : null),
+            h('div', { class: 'listItemBodyText secondary' }, meta),
+            h('div', { class: 'listItemBodyText sb-req-state' }, icon(ic), h('span', null, label)),
+            downloadBlock(r)),
+        actions);
+        image.style.cursor = 'pointer';
+        image.addEventListener('click', () => (r.jellyfinId ? goToItem(r.jellyfinId)
+            : openModal({ id: r.tmdbId, mediaType: r.mediaType, title: r.title, year: r.year, poster: r.poster, status: r.mediaStatus })));
+        return item;
+    }
+
+    function renderRequests(add) {
+        const summary = h('div', { class: 'padded-left padded-right sb-req-summary secondary' });
+        const scope = h('div', { class: 'padded-left padded-right sb-req-scope' });
+        const list = h('div', { class: 'itemsContainer vertical-list padded-left padded-right sb-req-list' }, h('div', { class: 'sb-note' }, 'Loading…'));
+        const more = h('button', { type: 'button', class: 'emby-button raised sb-more hide' }, h('span', null, 'Show more'));
+        const section = h('div', { class: 'verticalSection sb-section sb-requests' },
+            h('div', { class: 'sectionTitleContainer padded-left padded-right sb-req-head' },
+                h('h2', { class: 'sectionTitle' }, 'Latest requests'),
+                scope),
+            summary, list, h('div', { class: 'padded-left padded-right' }, more));
+        add(section);
+
+        let busy = false;
+        const load = async () => {
+            if (busy || !section.isConnected) return;
+            busy = true;
+            try {
+                const data = await call('SeerrBridge/Requests', { scope: hub.scope, take: hub.take });
+                const items = data.items || [];
+                if (data.canSeeAll) {
+                    const opt = (id, label) => h('button', {
+                        type: 'button', class: 'emby-button ' + (hub.scope === id ? 'raised button-submit' : 'button-flat'),
+                        onclick: () => { hub.scope = id; hub.take = 20; load(); },
+                    }, h('span', null, label));
+                    scope.replaceChildren(opt('mine', 'Mine'), opt('all', 'Everyone'));
+                }
+                const active = items.filter((r) => r.downloads.length);
+                const speed = active.reduce((a, r) => a + r.downloads.reduce((b, d) => b + (d.speedBps || 0), 0), 0);
+                const free = [data.storage && data.storage.movie && data.storage.movie.freeGb != null ? 'Movies disk: ' + data.storage.movie.freeGb + ' GB free' : null,
+                    data.storage && data.storage.tv && data.storage.tv.freeGb != null && data.storage.tv.freeGb !== data.storage.movie.freeGb ? 'Series disk: ' + data.storage.tv.freeGb + ' GB free' : null];
+                summary.replaceChildren(h('span', null, [
+                    active.length ? active.length + ' downloading' + (speed ? ' at ' + fmtBytes(speed) + '/s' : '') : 'Nothing downloading right now',
+                    ...free].filter(Boolean).join(' · ')));
+                if (!data.linked && hub.scope !== 'all') {
+                    list.replaceChildren(h('div', { class: 'sb-note' }, 'Your Jellyfin account is not linked to Seerr yet.'));
+                } else if (!items.length) {
+                    list.replaceChildren(h('div', { class: 'sb-note' }, 'No requests yet — find something in Discover.'));
+                } else {
+                    list.replaceChildren(...items.map((r) => requestItem(r, load)));
+                }
+                more.classList.toggle('hide', !(data.total > items.length));
+            } catch (e) {
+                list.replaceChildren(h('div', { class: 'sb-note' }, 'Seerr: ' + e.message));
+            } finally {
+                busy = false;
+            }
+        };
+        more.onclick = () => { hub.take += 20; load(); };
+        load();
+        clearInterval(hub.timer);
+        // Seerr refreshes download progress from Radarr/Sonarr about once a minute; poll while the tab is visible.
+        hub.timer = setInterval(() => {
+            if (!section.isConnected) { clearInterval(hub.timer); return; }
+            if (document.visibilityState === 'visible') load();
+        }, 10e3);
+    }
+
+    function renderHub(add, page, tab) {
+        // Hide the "Page not found" content and take over the native page.
+        [...page.children].forEach((c) => { if (!c.dataset.sbKey) { c.classList.add('hide'); c.dataset.sbHidden = '1'; } });
+        add(hubTabs(tab));
+        if (tab === 'requests') renderRequests(add); else renderDiscover(add);
+        setHubTitle(tab);
+    }
+
+    function setHubTitle(tab) {
+        const title = tab === 'requests' ? 'Requests' : 'Discover';
+        const el = document.querySelector('.skinHeader .pageTitle');
+        if (el && el.textContent !== title) el.textContent = title;
+        if (document.title !== title) document.title = title;
+    }
+
+    /** Header button and menu entries pointing to the page, re-added if Jellyfin rebuilds the header/drawer. */
+    function ensureNavigation() {
+        if (!cfg.hub) return;
+        const headerRight = document.querySelector('.skinHeader .headerRight');
+        if (headerRight && !headerRight.querySelector('.sb-headerButton')) {
+            const btn = h('button', {
+                type: 'button', class: 'headerButton headerButtonRight paper-icon-button-light sb-headerButton',
+                title: 'Discover & requests', 'aria-label': 'Discover & requests',
+                onclick: () => { location.hash = '#/' + HUB_ROUTE; },
+            }, icon('explore'));
+            const search = headerRight.querySelector('.headerSearchButton');
+            if (search) search.before(btn); else headerRight.prepend(btn);
+        }
+        const menu = document.querySelector('.mainDrawer .customMenuOptions');
+        if (menu && !menu.querySelector('.sb-navLink')) {
+            const link = (href, ic, label) => h('a', { class: 'navMenuOption lnkMediaFolder emby-button sb-navLink', href },
+                h('span', { class: 'material-icons navMenuOptionIcon ' + ic, 'aria-hidden': 'true' }),
+                h('span', { class: 'navMenuOptionText' }, label));
+            menu.append(link('#/' + HUB_ROUTE + '?tab=discover', 'explore', 'Discover'), link('#/' + HUB_ROUTE + '?tab=requests', 'file_download', 'Requests'));
         }
     }
 

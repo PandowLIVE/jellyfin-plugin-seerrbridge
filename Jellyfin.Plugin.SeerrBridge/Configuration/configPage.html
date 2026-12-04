@@ -85,6 +85,7 @@
                 <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="EnablePersonalRecommendations" /><span>"Recommended for you" row based on each user's watch history</span></label></div>
                 <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="EnableSearch" /><span>Seerr results in Jellyfin search</span></label></div>
                 <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="EnableDetailRecommendations" /><span>"More like this" on movie/series pages</span></label></div>
+                <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="EnableRequestsPage" /><span>Discover &amp; Requests page (search bar, request status, download speed and time left)</span></label></div>
 
                 <h3 class="sectionTitle">Advanced</h3>
                 <div class="checkboxContainer checkboxContainer-withDescription">
@@ -110,7 +111,7 @@
             var text = ['SeerrUrl', 'ApiKey', 'PublicSeerrUrl', 'QualityKeyword'];
             var nums = ['ReserveFreeSpaceGb', 'MovieSizeGb', 'EpisodeSizeGb'];
             var selects = ['MovieProfileId', 'TvProfileId'];
-            var bools = ['SendProfileOverride', 'TvFirstSeasonOnly', 'EnableHomeRows', 'EnablePersonalRecommendations', 'EnableSearch', 'EnableDetailRecommendations', 'AllowUnmappedUsers', 'InjectClientScript'];
+            var bools = ['SendProfileOverride', 'TvFirstSeasonOnly', 'EnableHomeRows', 'EnablePersonalRecommendations', 'EnableSearch', 'EnableDetailRecommendations', 'EnableRequestsPage', 'AllowUnmappedUsers', 'InjectClientScript'];
 
             function $(id) { return page.querySelector('#' + id); }
 

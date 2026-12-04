@@ -53,6 +53,9 @@ public class PluginConfiguration : BasePluginConfiguration
 
     public bool EnableDetailRecommendations { get; set; } = true;
 
+    /// <summary>Gets or sets whether the Discover / Requests page (search bar + downloads) and its header and menu links are shown.</summary>
+    public bool EnableRequestsPage { get; set; } = true;
+
     /// <summary>Gets or sets whether the plugin injects its script into jellyfin-web automatically.</summary>
     public bool InjectClientScript { get; set; } = true;
 }

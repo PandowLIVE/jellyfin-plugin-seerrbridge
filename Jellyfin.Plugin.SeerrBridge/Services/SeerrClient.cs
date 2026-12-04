@@ -85,6 +85,12 @@ public sealed class SeerrClient
         return value;
     }
 
+    public async Task<JsonNode?> DeleteAsync(string path, int? asSeerrUser, CancellationToken ct)
+    {
+        using var req = Build(HttpMethod.Delete, path, asSeerrUser);
+        return await SendAsync(req, ct).ConfigureAwait(false);
+    }
+
     public async Task<JsonNode?> PostAsync(string path, JsonNode body, int? asSeerrUser, CancellationToken ct)
     {
         using var req = Build(HttpMethod.Post, path, asSeerrUser);

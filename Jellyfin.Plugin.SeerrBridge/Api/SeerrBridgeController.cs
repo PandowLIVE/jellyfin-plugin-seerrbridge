@@ -83,6 +83,7 @@ public class SeerrBridgeController : ControllerBase
             forYou = c.EnablePersonalRecommendations,
             search = c.EnableSearch,
             details = c.EnableDetailRecommendations,
+            hub = c.EnableRequestsPage,
             publicUrl = string.IsNullOrWhiteSpace(c.PublicSeerrUrl) ? null : c.PublicSeerrUrl.TrimEnd('/'),
             tvFirstSeasonOnly = c.TvFirstSeasonOnly,
         });
@@ -101,7 +102,12 @@ public class SeerrBridgeController : ControllerBase
 
             var q = Uri.EscapeDataString(query.Trim());
             var data = await _seerr.GetAsync($"search?query={q}&page={Math.Max(1, page)}", TimeSpan.FromMinutes(2), ct).ConfigureAwait(false);
-            return Json(new { results = MapResults(data?["results"]) });
+            return Json(new
+            {
+                results = MapResults(data?["results"]),
+                page = SeerrClient.Int(data?["page"]) ?? 1,
+                totalPages = SeerrClient.Int(data?["totalPages"]) ?? 1,
+            });
         });
     }
 
@@ -339,6 +345,159 @@ public class SeerrBridgeController : ControllerBase
                 sonarr = TargetInfo(sonarr),
             });
         });
+    }
+
+    /// <summary>
+    /// Latest requests with live download progress (from Radarr/Sonarr's queue, via Seerr).
+    /// Users see their own requests; Jellyfin administrators can also see everyone's (scope=all).
+    /// </summary>
+    [HttpGet("Requests")]
+    [Authorize]
+    public Task<IActionResult> Requests([FromQuery] string? scope, [FromQuery] int take = 20, [FromQuery] int skip = 0, CancellationToken ct = default)
+    {
+        return Guard(async () =>
+        {
+            var (jfId, name) = CurrentUser();
+            var isAdmin = User.IsInRole("Administrator");
+            int? seerrUser = jfId.HasValue ? await _seerr.ResolveSeerrUserAsync(jfId.Value, name, ct).ConfigureAwait(false) : null;
+            var everyone = isAdmin && string.Equals(scope, "all", StringComparison.OrdinalIgnoreCase);
+
+            var storage = new
+            {
+                movie = StorageInfo(await SafeTarget("radarr", ct).ConfigureAwait(false), Config.MovieSizeGb),
+                tv = StorageInfo(await SafeTarget("sonarr", ct).ConfigureAwait(false), Config.EpisodeSizeGb * 10),
+            };
+
+            if (!everyone && seerrUser is null)
+            {
+                return Json(new { canSeeAll = isAdmin, linked = false, total = 0, storage, items = Array.Empty<object>() });
+            }
+
+            take = Math.Clamp(take, 1, 50);
+            skip = Math.Max(0, skip);
+            var path = $"request?take={take}&skip={skip}&filter=all&sort=added&sortDirection=desc"
+                + (everyone ? string.Empty : $"&requestedBy={seerrUser}");
+            var data = await _seerr.GetAsync(path, TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+            var results = (data?["results"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().ToList();
+            var items = await Task.WhenAll(results.Select(r => MapRequest(r, seerrUser, isAdmin, ct))).ConfigureAwait(false);
+
+            return Json(new
+            {
+                canSeeAll = isAdmin,
+                linked = seerrUser.HasValue,
+                total = SeerrClient.Int(data?["pageInfo"]?["results"]) ?? items.Length,
+                storage,
+                items,
+            });
+        });
+    }
+
+    /// <summary>Cancels a pending request (Seerr allows this for your own pending requests; admins can cancel any).</summary>
+    [HttpPost("Requests/{requestId:int}/Cancel")]
+    [Authorize]
+    public Task<IActionResult> CancelRequest([FromRoute] int requestId, CancellationToken ct = default)
+    {
+        return Guard(async () =>
+        {
+            var (jfId, name) = CurrentUser();
+            var isAdmin = User.IsInRole("Administrator");
+            int? seerrUser = jfId.HasValue ? await _seerr.ResolveSeerrUserAsync(jfId.Value, name, ct).ConfigureAwait(false) : null;
+            if (!isAdmin && seerrUser is null)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "Your Jellyfin account is not linked to Seerr." });
+            }
+
+            // Admins act as the API key owner; everyone else as themselves, so Seerr's own rules apply.
+            await _seerr.DeleteAsync($"request/{requestId}", isAdmin ? null : seerrUser, ct).ConfigureAwait(false);
+            _seerr.ClearCache();
+            _logger.LogInformation("Seerr Bridge: {User} cancelled request {RequestId}", name, requestId);
+            return Json(new { ok = true });
+        });
+    }
+
+    private async Task<object> MapRequest(JsonObject r, int? seerrUser, bool isAdmin, CancellationToken ct)
+    {
+        var media = r["media"];
+        var type = SeerrClient.Str(media?["mediaType"]) ?? SeerrClient.Str(r["type"]) ?? "movie";
+        var tmdbId = SeerrClient.Int(media?["tmdbId"]) ?? 0;
+
+        JsonNode? details = null;
+        if (tmdbId > 0)
+        {
+            try
+            {
+                details = await _seerr.GetAsync($"{type}/{tmdbId}", TimeSpan.FromHours(6), ct).ConfigureAwait(false);
+            }
+            catch (SeerrException)
+            {
+                // Title lookup is cosmetic; keep the request.
+            }
+        }
+
+        var date = SeerrClient.Str(type == "movie" ? details?["releaseDate"] : details?["firstAirDate"]);
+        var poster = SeerrClient.Str(details?["posterPath"]);
+        var status = SeerrClient.Int(r["status"]) ?? 1;
+        var ownerId = SeerrClient.Int(r["requestedBy"]?["id"]);
+        var downloads = (media?["downloadStatus"] as JsonArray ?? new JsonArray())
+            .OfType<JsonObject>()
+            .Select(MapDownload)
+            .ToList();
+
+        return new
+        {
+            requestId = SeerrClient.Int(r["id"]) ?? 0,
+            status,
+            mediaStatus = SeerrClient.Int(media?["status"]) ?? 1,
+            mediaType = type,
+            tmdbId,
+            title = SeerrClient.Str(type == "movie" ? details?["title"] : details?["name"]) ?? $"TMDB {tmdbId}",
+            year = date is { Length: >= 4 } ? date[..4] : null,
+            poster = poster is null ? null : TmdbImage + "w185" + poster,
+            jellyfinId = SeerrClient.Str(media?["jellyfinMediaId"]),
+            requestedBy = SeerrClient.Str(r["requestedBy"]?["displayName"]),
+            createdAt = SeerrClient.Str(r["createdAt"]),
+            seasons = (r["seasons"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+                .Select(s => SeerrClient.Int(s["seasonNumber"]) ?? 0).Where(n => n > 0).OrderBy(n => n).ToList(),
+            canCancel = status == 1 && (isAdmin || (seerrUser.HasValue && ownerId == seerrUser)),
+            downloads,
+        };
+    }
+
+    private static object MapDownload(JsonObject d)
+    {
+        var size = SeerrClient.Long(d["size"]) ?? 0;
+        var left = SeerrClient.Long(d["sizeLeft"]) ?? 0;
+        var eta = SeerrClient.Str(d["estimatedCompletionTime"]);
+
+        // Radarr/Sonarr report time left as "hh:mm:ss" or "d.hh:mm:ss"; fall back to the ETA.
+        double? seconds = null;
+        if (TimeSpan.TryParse(SeerrClient.Str(d["timeLeft"]), CultureInfo.InvariantCulture, out var span))
+        {
+            seconds = span.TotalSeconds;
+        }
+        else if (DateTimeOffset.TryParse(eta, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at))
+        {
+            seconds = Math.Max(0, (at - DateTimeOffset.UtcNow).TotalSeconds);
+        }
+
+        // Seerr doesn't report speed; the download client's time-left estimate is based on the current rate.
+        double? speed = seconds is > 0 && left > 0 ? left / seconds.Value : null;
+        var ep = d["episode"];
+        var s = SeerrClient.Int(ep?["seasonNumber"]);
+        var e = SeerrClient.Int(ep?["episodeNumber"]);
+
+        return new
+        {
+            title = SeerrClient.Str(d["title"]),
+            status = SeerrClient.Str(d["status"]),
+            size,
+            sizeLeft = left,
+            progress = size > 0 ? Math.Clamp(1 - ((double)left / size), 0, 1) : (double?)null,
+            speedBps = speed,
+            timeLeftSec = seconds,
+            eta,
+            episode = s.HasValue && e.HasValue ? string.Format(CultureInfo.InvariantCulture, "S{0:00}E{1:00}", s, e) : null,
+        };
     }
 
     // ---------------------------------------------------------------- helpers

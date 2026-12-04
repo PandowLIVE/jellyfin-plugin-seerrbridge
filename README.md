@@ -7,6 +7,8 @@ Brings Seerr (Jellyseerr / Overseerr) into the Jellyfin web UI:
 | **Home** | *Recommended for you* (from what you watch or favourite), *Trending*, *Popular movies*, *Popular series* and *Coming soon* rows. Titles you already have are hidden. |
 | **Search** | A "Not in your library? Request it" row under Jellyfin's own results. |
 | **Movie/series page** | A *More like "…"* row. |
+| **Discover page** (`#/seerr`, 🧭 header button, *Discover* in the menu) | A search bar for anything on Seerr, with results in a grid. With an empty search, it shows the discovery rows. |
+| **Requests page** (`#/seerr?tab=requests`, *Requests* in the menu) | Your latest requests and their status: waiting for approval, searching, downloading, available, declined or failed. Downloads show a progress bar, size, **speed**, **time left** and an estimated finish time, refreshed every 10 s. You can cancel pending requests. Jellyfin admins can switch between *Mine* and *Everyone*. |
 | **Any card** | A **⬇ Download 1080p** button, status badges (Requested / Downloading / In library), and a details popup. Titles already in the library open the Jellyfin item. |
 
 When the Radarr/Sonarr root folder doesn't have room for the title plus your reserve, the button shows **Storage full** and is disabled. The server checks again on every request.
@@ -57,6 +59,10 @@ dotnet publish Jellyfin.Plugin.SeerrBridge/Jellyfin.Plugin.SeerrBridge.csproj -c
 # copy dist/Jellyfin.Plugin.SeerrBridge.dll to <jellyfin config>/plugins/SeerrBridge_1.0.0.0/ and restart
 ```
 
+Download progress comes from Radarr/Sonarr's queue, through Seerr, which refreshes it about once a minute. Seerr doesn't report speed, so it's calculated as size left ÷ time left, based on the download client's own estimate.
+
+The Discover / Requests page uses jellyfin-web's built-in page for unknown routes, so the header, back button and theme work as on any other page.
+
 ## Styling & other plugins
 
 Seerr rows reuse jellyfin-web's own components, so themes, skins and plugins such as Jellyfin Enhanced style and enhance them like built-in rows:
@@ -78,6 +84,8 @@ Seerr rows reuse jellyfin-web's own components, so themes, skins and plugins suc
 | `GET /SeerrBridge/ForYou?movies=&tv=` | Personal recommendations |
 | `GET /SeerrBridge/Storage` | Free-space status |
 | `POST /SeerrBridge/Request?mediaType=&tmdbId=` | Request in 1080p as the current user |
+| `GET /SeerrBridge/Requests?scope=mine\|all&take=` | Latest requests with download progress, speed and time left |
+| `POST /SeerrBridge/Requests/{id}/Cancel` | Cancel a pending request |
 | `GET /SeerrBridge/Admin/Test` | Connection test (admins only) |
 
 The web UI works in browsers and the Jellyfin desktop and mobile apps that use jellyfin-web. Native clients such as Android TV, Swiftfin and Infuse don't load web plugins.
