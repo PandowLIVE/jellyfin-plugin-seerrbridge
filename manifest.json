@@ -6,6 +6,15 @@
     "description": "Adds Seerr-powered discovery rows, personal recommendations, search results and \"more like this\" to the Jellyfin web UI, with one-click 1080p requests guarded by a free-space check.",
     "owner": "PandowLIVE",
     "category": "General",
-    "versions": []
+    "versions": [
+      {
+        "version": "1.0.0.0",
+        "changelog": "See https://github.com/PandowLIVE/jellyfin-plugin-seerrbridge/releases/tag/v1.0.0",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/PandowLIVE/jellyfin-plugin-seerrbridge/releases/download/v1.0.0/seerr-bridge_1.0.0.0.zip",
+        "checksum": "65da64a4ab8d9d1462371aaeb773d4f7",
+        "timestamp": "2026-12-04T07:59:50Z"
+      }
+    ]
   }
 ]
