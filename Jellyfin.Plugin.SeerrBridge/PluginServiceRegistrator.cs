@@ -1,6 +1,7 @@
 using Jellyfin.Plugin.SeerrBridge.Services;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Plugins;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Jellyfin.Plugin.SeerrBridge;
@@ -14,5 +15,6 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
     {
         serviceCollection.AddSingleton<SeerrClient>();
         serviceCollection.AddHostedService<ScriptInjector>();
+        serviceCollection.AddTransient<IStartupFilter, IndexHtmlStartupFilter>();
     }
 }

@@ -93,7 +93,7 @@ public sealed class ScriptInjector : IHostedService
         }
     }
 
-    private static string Inject(string html)
+    public static string Inject(string html)
     {
         html = ExistingTag.Replace(html, string.Empty);
         var bodyEnd = html.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase);

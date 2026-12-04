@@ -7,7 +7,7 @@
     'use strict';
 
     if (window.__seerrBridge) return;
-    window.__seerrBridge = { version: '1.0.0' };
+    window.__seerrBridge = { version: '1.0.1' };
 
     const S = { UNKNOWN: 1, PENDING: 2, PROCESSING: 3, PARTIAL: 4, AVAILABLE: 5, BLOCKED: 6, DELETED: 7 };
     const TICK_MS = 500;
@@ -395,7 +395,9 @@
             return sections && sections.children.length ? { after: sections } : null;
         }
         if (kind === 'details') {
-            const content = page.querySelector('.detailPageContent');
+            const similar = page.querySelector('#similarCollapsible');
+            if (similar) return { after: similar };
+            const content = page.querySelector('.detailPageSecondaryContainer, .detailPageContent');
             return content ? { inside: content } : null;
         }
         if (kind === 'search') {
@@ -462,6 +464,7 @@
             console.info('[SeerrBridge] not configured yet — Dashboard → Plugins → Seerr Bridge');
             return;
         }
+        console.info('[SeerrBridge] ' + window.__seerrBridge.version + ' active', cfg);
         document.head.append(h('style', { id: 'seerr-bridge-css' }, CSS));
         if (matchMedia('(hover: none)').matches) document.documentElement.classList.add('sb-touch');
         setInterval(tick, TICK_MS);
