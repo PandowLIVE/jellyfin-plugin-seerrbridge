@@ -8,7 +8,7 @@ Brings Seerr (Jellyseerr / Overseerr) into the Jellyfin web UI:
 | **Search** | A "Not in your library? Request it" row under Jellyfin's own results. |
 | **Movie/series page** | A *More like "…"* row. |
 | **Discover page** (`#/seerr`, *Discover* in the top navigation / side menu) | A search bar for anything on Seerr, with results in a grid. With an empty search, it shows the discovery rows. |
-| **Requests page** (`#/seerr?tab=requests`, ⬇ button next to search in the header) | Your latest requests and their status: waiting for approval, searching, downloading, available, declined or failed. Downloads show a progress bar, size, **speed**, **time left** and an estimated finish time, refreshed every 10 s. You can cancel pending requests. Jellyfin admins can switch between *Mine* and *Everyone*. |
+| **Requests page** (`#/seerr?tab=requests`, ⬇ button next to search in the header) | Your latest requests and their status: waiting for approval, searching, downloading, available, declined or failed. Downloads show a progress bar, size, **speed**, **time left** and an estimated finish time, refreshed every 10 s. You can cancel pending requests. Jellyfin admins can switch between *Mine* and *Everyone*. Series have a **Seasons** panel: each season's status and download progress, ⬇ to request a missing season, and 🗑 to delete a season **only if it comes from your own request**. |
 | **Any card** | A **⬇ Download 1080p** button, status badges (Requested / Downloading / In library), and a details popup. Titles already in the library open the Jellyfin item. |
 
 When the Radarr/Sonarr root folder doesn't have room for the title plus your reserve, the button shows **Storage full** and is disabled. The server checks again on every request.
@@ -63,6 +63,15 @@ Download progress comes from Radarr/Sonarr's queue, through Seerr, which refresh
 
 The Discover / Requests page uses jellyfin-web's built-in page for unknown routes, so the header, back button and theme work as on any other page. The *Discover* link is added to the `menuLinks` list in `config.json` as it's served, so jellyfin-web shows it natively in both the modern and classic layouts. The ⬇ Requests button is a copy of the header's own search button.
 
+### Deleting a season
+
+Only seasons from **your own** Seerr request can be deleted. This applies to administrators too.
+
+* **Waiting for approval:** the season is taken out of the request, or the request is cancelled if it was the only season. No files exist yet.
+* **Requested, downloading or downloaded:** through Sonarr, the season stops being monitored (so it isn't downloaded again), its queued downloads are removed from the download client, and its episode files are **deleted from disk**. Jellyfin then rescans the library, and Seerr's *availability sync* job runs two minutes later so Seerr also sees the season as gone. Until then the season shows as *Deleted*.
+
+Sonarr is reached with the address and API key configured in Seerr (Seerr → Settings → Services), so that address must also be reachable from the Jellyfin server.
+
 ## Styling & other plugins
 
 Seerr rows reuse jellyfin-web's own components, so themes, skins and plugins such as Jellyfin Enhanced style and enhance them like built-in rows:
@@ -86,6 +95,9 @@ Seerr rows reuse jellyfin-web's own components, so themes, skins and plugins suc
 | `POST /SeerrBridge/Request?mediaType=&tmdbId=` | Request in 1080p as the current user |
 | `GET /SeerrBridge/Requests?scope=mine\|all&take=` | Latest requests with download progress, speed and time left |
 | `POST /SeerrBridge/Requests/{id}/Cancel` | Cancel a pending request |
+| `GET /SeerrBridge/Series/{tmdbId}/Seasons` | Per-season state, progress and allowed actions for the current user |
+| `POST /SeerrBridge/Request?mediaType=tv&tmdbId=&season=` | Request one specific season |
+| `POST /SeerrBridge/Series/{tmdbId}/Seasons/{n}/Delete` | Delete a season from your own request |
 | `GET /SeerrBridge/Admin/Test` | Connection test (admins only) |
 
 The web UI works in browsers and the Jellyfin desktop and mobile apps that use jellyfin-web. Native clients such as Android TV, Swiftfin and Infuse don't load web plugins.

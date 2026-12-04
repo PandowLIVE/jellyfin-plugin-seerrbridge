@@ -7,7 +7,7 @@
     'use strict';
 
     if (window.__seerrBridge) return;
-    window.__seerrBridge = { version: '1.4.2' };
+    window.__seerrBridge = { version: '1.5.0' };
 
     const S = { UNKNOWN: 1, PENDING: 2, PROCESSING: 3, PARTIAL: 4, AVAILABLE: 5, BLOCKED: 6, DELETED: 7 };
     const TICK_MS = 500;
@@ -50,6 +50,12 @@
 .sb-dl .sb-progress .itemProgressBarForeground { height: 100%; }
 .sb-dl-facts { margin-top: .35em; }
 .sb-req-actions { display: flex; align-items: center; }
+.sb-seasons { margin-top: .8em; border-top: 1px solid rgba(128,128,128,.25); }
+.sb-season { display: flex; align-items: center; gap: 1em; padding: .55em 0; border-bottom: 1px solid rgba(128,128,128,.15); }
+.sb-season-main { flex: 1 1 auto; min-width: 0; }
+.sb-season .sb-req-state { margin-top: .15em; }
+.sb-season .sb-dl { margin-top: .35em; }
+.sb-season-actions { display: flex; align-items: center; flex: 0 0 auto; }
 .sb-modal { position: fixed; inset: 0; z-index: 1100; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.6); }
 .sb-modal .sb-dialog { position: relative; width: min(960px, 94vw); max-height: 90vh; overflow: auto; }
 .sb-hero { position: relative; background: center / cover no-repeat; }
@@ -592,7 +598,7 @@
     // with header, back button and theming. On #/seerr we hide its message and render our content inside it.
 
     const HUB_ROUTE = 'seerr';
-    const hub = { timer: null, query: sessionStorage.getItem('sb-hub-q') || '', scope: 'mine', take: 20 };
+    const hub = { timer: null, query: sessionStorage.getItem('sb-hub-q') || '', scope: 'mine', take: 20, expanded: new Set(), seasonCache: new Map() };
 
     function fmtBytes(n) {
         if (n == null) return '';
@@ -738,6 +744,90 @@
             eps.length ? h('div', { class: 'listItemBodyText secondary' }, eps.slice(0, 6).join(', ') + (eps.length > 6 ? ' +' + (eps.length - 6) : '')) : null);
     }
 
+    // ---- Seasons panel (series on the Requests page)
+
+    const SEASON_STATES = {
+        available: ['In your library', 'check'],
+        partial: ['Partly in your library', 'check'],
+        downloading: ['Downloading', 'file_download'],
+        pending: ['Waiting for approval', 'schedule'],
+        requested: ['Requested — looking for a release', 'search'],
+        missing: ['Not requested', 'remove'],
+        deleted: ['Deleted', 'delete_outline'],
+    };
+
+    function seasonRow(r, s, storageInfo, reload) {
+        const [label, ic] = SEASON_STATES[s.state] || [s.state, 'help_outline'];
+        const who = !s.mine && s.requestedBy && s.state !== 'missing' ? ' · requested by ' + s.requestedBy : '';
+        const actions = h('div', { class: 'sb-season-actions' });
+
+        if (s.canDownload) {
+            const full = storageInfo && storageInfo.ok === false;
+            actions.append(h('button', {
+                type: 'button', class: 'paper-icon-button-light', disabled: full,
+                title: full ? 'Not enough free space' : 'Download season ' + s.number + ' in 1080p',
+                'aria-label': 'Download season ' + s.number,
+                onclick: async (e) => {
+                    const btn = e.currentTarget;
+                    btn.disabled = true;
+                    try {
+                        const res = await call('SeerrBridge/Request', { mediaType: 'tv', tmdbId: r.tmdbId, season: s.number }, 'POST');
+                        toast('“' + r.title + '” — ' + (res.message || 'requested'));
+                        memo.clear();
+                        reload();
+                    } catch (err) { btn.disabled = false; toast(err.message, 'err'); }
+                },
+            }, icon('file_download')));
+        }
+
+        if (s.canDelete) {
+            const pending = s.state === 'pending';
+            actions.append(h('button', {
+                type: 'button', class: 'paper-icon-button-light sb-season-delete',
+                title: pending ? 'Remove season ' + s.number + ' from your request' : 'Delete season ' + s.number + ' from disk',
+                'aria-label': 'Delete season ' + s.number,
+                onclick: async (e) => {
+                    const question = pending
+                        ? 'Remove season ' + s.number + ' of “' + r.title + '” from your request?'
+                        : 'Delete season ' + s.number + ' of “' + r.title + '”?\n\nIts episode files will be permanently removed from disk, any download in progress is cancelled, and it won\'t be downloaded again unless you request it.';
+                    if (!confirm(question)) return;
+                    const btn = e.currentTarget;
+                    btn.disabled = true;
+                    try {
+                        const res = await call('SeerrBridge/Series/' + r.tmdbId + '/Seasons/' + s.number + '/Delete', null, 'POST');
+                        toast(res.message || 'Season deleted');
+                        memo.clear();
+                        refreshStorage(true);
+                        reload();
+                    } catch (err) { btn.disabled = false; toast(err.message, 'err'); }
+                },
+            }, icon(pending ? 'close' : 'delete')));
+        }
+
+        return h('div', { class: 'sb-season', 'data-sb-season': s.number, 'data-sb-state': s.state, 'data-sb-mine': s.mine ? 'true' : 'false' },
+            h('div', { class: 'sb-season-main' },
+                h('div', { class: 'listItemBodyText' }, s.name || 'Season ' + s.number,
+                    s.episodes ? h('span', { class: 'secondary' }, ' · ' + s.episodes + ' episodes') : null),
+                h('div', { class: 'listItemBodyText secondary sb-req-state' }, icon(ic), h('span', null, label + who)),
+                s.downloads && s.downloads.length ? downloadBlock({ downloads: s.downloads }) : null),
+            actions);
+    }
+
+    function loadSeasons(r, panel, reloadList) {
+        const render = (data) => {
+            const seasons = (data && data.seasons) || [];
+            panel.replaceChildren(...(seasons.length
+                ? seasons.map((s) => seasonRow(r, s, data.storage, reload))
+                : [h('div', { class: 'sb-note' }, 'No seasons found.')]));
+        };
+        const reload = () => { hub.seasonCache.delete(r.tmdbId); reloadList(); };
+        const cached = hub.seasonCache.get(r.tmdbId);
+        if (cached) render(cached); else panel.replaceChildren(h('div', { class: 'sb-note' }, 'Loading seasons…'));
+        call('SeerrBridge/Series/' + r.tmdbId + '/Seasons')
+            .then((data) => { hub.seasonCache.set(r.tmdbId, data); if (panel.isConnected) render(data); })
+            .catch((e) => { if (panel.isConnected && !cached) panel.replaceChildren(h('div', { class: 'sb-note' }, 'Seerr: ' + e.message)); });
+    }
+
     function requestItem(r, onChange) {
         const [label, ic] = requestState(r);
         const what = r.mediaType === 'tv'
@@ -748,6 +838,24 @@
         const actions = h('div', { class: 'listViewUserDataButtons sb-req-actions' });
         if (r.jellyfinId && (r.mediaStatus === S.AVAILABLE || r.mediaStatus === S.PARTIAL)) {
             actions.append(h('button', { type: 'button', class: 'paper-icon-button-light', title: 'Open in library', onclick: () => goToItem(r.jellyfinId) }, icon('play_arrow')));
+        }
+        let seasonsPanel = null;
+        if (r.mediaType === 'tv') {
+            const open = hub.expanded.has(r.requestId);
+            seasonsPanel = h('div', { class: 'sb-seasons' + (open ? '' : ' hide') });
+            const toggle = h('button', {
+                type: 'button', class: 'paper-icon-button-light sb-seasons-toggle', title: 'Seasons', 'aria-expanded': open ? 'true' : 'false',
+                onclick: () => {
+                    const nowOpen = !hub.expanded.has(r.requestId);
+                    if (nowOpen) hub.expanded.add(r.requestId); else hub.expanded.delete(r.requestId);
+                    seasonsPanel.classList.toggle('hide', !nowOpen);
+                    toggle.setAttribute('aria-expanded', nowOpen ? 'true' : 'false');
+                    toggle.replaceChildren(icon(nowOpen ? 'expand_less' : 'expand_more'));
+                    if (nowOpen) loadSeasons(r, seasonsPanel, onChange);
+                },
+            }, icon(open ? 'expand_less' : 'expand_more'));
+            actions.append(toggle);
+            if (open) loadSeasons(r, seasonsPanel, onChange);
         }
         if (r.canCancel) {
             actions.append(h('button', {
@@ -775,7 +883,8 @@
             h('h3', { class: 'listItemBodyText' }, h('bdi', null, r.title), r.year ? h('span', { class: 'secondary' }, ' (' + r.year + ')') : null),
             h('div', { class: 'listItemBodyText secondary' }, meta),
             h('div', { class: 'listItemBodyText sb-req-state' }, icon(ic), h('span', null, label)),
-            downloadBlock(r)),
+            downloadBlock(r),
+            seasonsPanel),
         actions);
         image.style.cursor = 'pointer';
         image.addEventListener('click', () => (r.jellyfinId ? goToItem(r.jellyfinId)

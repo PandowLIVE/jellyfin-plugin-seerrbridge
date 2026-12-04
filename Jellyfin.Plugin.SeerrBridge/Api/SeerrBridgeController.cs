@@ -43,10 +43,19 @@ public class SeerrBridgeController : ControllerBase
 
     private readonly SeerrClient _seerr;
     private readonly IUserManager _userManager;
+    private readonly ILibraryManager _libraryManager;
+    private readonly SonarrClient _sonarr;
     private readonly ILogger<SeerrBridgeController> _logger;
 
-    public SeerrBridgeController(SeerrClient seerr, IUserManager userManager, ILogger<SeerrBridgeController> logger)
+    public SeerrBridgeController(
+        SeerrClient seerr,
+        SonarrClient sonarr,
+        IUserManager userManager,
+        ILibraryManager libraryManager,
+        ILogger<SeerrBridgeController> logger)
     {
+        _sonarr = sonarr;
+        _libraryManager = libraryManager;
         _seerr = seerr;
         _userManager = userManager;
         _logger = logger;
@@ -216,7 +225,7 @@ public class SeerrBridgeController : ControllerBase
     /// <summary>Requests a movie, or every missing season of a show, in 1080p.</summary>
     [HttpPost("Request")]
     [Authorize]
-    public Task<IActionResult> CreateRequest([FromQuery] string mediaType, [FromQuery] int tmdbId, CancellationToken ct = default)
+    public Task<IActionResult> CreateRequest([FromQuery] string mediaType, [FromQuery] int tmdbId, [FromQuery] int? season = null, CancellationToken ct = default)
     {
         return Guard(async () =>
         {
@@ -261,7 +270,27 @@ public class SeerrBridgeController : ControllerBase
             if (type == "tv")
             {
                 var show = await _seerr.GetAsync($"tv/{tmdbId}", null, ct).ConfigureAwait(false);
-                var (seasons, episodes) = MissingSeasons(show, Config.TvFirstSeasonOnly);
+                List<int> seasons;
+                int episodes;
+                if (season is > 0)
+                {
+                    // A specific season, from the seasons panel.
+                    var target1 = (show?["seasons"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+                        .FirstOrDefault(s => SeerrClient.Int(s["seasonNumber"]) == season);
+                    if (target1 is null)
+                    {
+                        return NotFound(new { message = $"Season {season} doesn't exist." });
+                    }
+
+                    seasons = new List<int> { season.Value };
+                    episodes = SeerrClient.Int(target1["episodeCount"]) ?? 10;
+                    _seerr.ForgetSeasonDeleted(tmdbId, season.Value);
+                }
+                else
+                {
+                    (seasons, episodes) = MissingSeasons(show, Config.TvFirstSeasonOnly);
+                }
+
                 if (seasons.Count == 0)
                 {
                     return StatusCode(StatusCodes.Status409Conflict, new { message = "Every season is already available or requested." });
@@ -499,6 +528,197 @@ public class SeerrBridgeController : ControllerBase
             episode = s.HasValue && e.HasValue ? string.Format(CultureInfo.InvariantCulture, "S{0:00}E{1:00}", s, e) : null,
         };
     }
+
+    /// <summary>
+    /// Every season of a series with its state for the current user: available, downloading (with progress, speed and
+    /// time left), requested, waiting for approval or missing; whether it can be downloaded, and whether the user may
+    /// delete it (only seasons from their own requests).
+    /// </summary>
+    [HttpGet("Series/{tmdbId:int}/Seasons")]
+    [Authorize]
+    public Task<IActionResult> Seasons([FromRoute] int tmdbId, CancellationToken ct = default)
+    {
+        return Guard(async () =>
+        {
+            var (jfId, name) = CurrentUser();
+            int? seerrUser = jfId.HasValue ? await _seerr.ResolveSeerrUserAsync(jfId.Value, name, ct).ConfigureAwait(false) : null;
+            var show = await _seerr.GetAsync($"tv/{tmdbId}", null, ct).ConfigureAwait(false);
+            var info = show?["mediaInfo"];
+
+            var seasonStatus = (info?["seasons"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+                .GroupBy(s => SeerrClient.Int(s["seasonNumber"]) ?? -1)
+                .ToDictionary(g => g.Key, g => SeerrClient.Int(g.First()["status"]) ?? 1);
+            var downloads = (info?["downloadStatus"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().ToList();
+            var requests = ActiveRequests(info);
+
+            var seasons = new List<object>();
+            foreach (var s in (show?["seasons"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+                         .OrderBy(s => SeerrClient.Int(s["seasonNumber"]) ?? 0))
+            {
+                var n = SeerrClient.Int(s["seasonNumber"]) ?? 0;
+                if (n <= 0)
+                {
+                    continue;
+                }
+
+                var request = requests.FirstOrDefault(r => RequestSeasons(r).Contains(n));
+                var requestStatus = SeerrClient.Int(request?["status"]);
+                var mine = request is not null && seerrUser.HasValue && SeerrClient.Int(request["requestedBy"]?["id"]) == seerrUser;
+                var status = seasonStatus.TryGetValue(n, out var st) ? st : 1;
+                var dl = downloads.Where(d => SeerrClient.Int(d["episode"]?["seasonNumber"]) == n).Select(MapDownloadNode).ToList();
+                var deleted = _seerr.WasSeasonDeleted(tmdbId, n);
+
+                string state;
+                if (deleted)
+                {
+                    state = "deleted";
+                }
+                else if (status == 5)
+                {
+                    state = "available";
+                }
+                else if (dl.Count > 0)
+                {
+                    state = "downloading";
+                }
+                else if (status == 4)
+                {
+                    state = "partial";
+                }
+                else if (requestStatus == 1)
+                {
+                    state = "pending";
+                }
+                else if (request is not null || status is 2 or 3)
+                {
+                    state = "requested";
+                }
+                else
+                {
+                    state = "missing";
+                }
+
+                seasons.Add(new
+                {
+                    number = n,
+                    name = SeerrClient.Str(s["name"]),
+                    episodes = SeerrClient.Int(s["episodeCount"]) ?? 0,
+                    state,
+                    mine,
+                    requestedBy = SeerrClient.Str(request?["requestedBy"]?["displayName"]),
+                    canDownload = state == "missing" && request is null,
+                    canDelete = mine && !deleted && state != "missing",
+                    downloads = dl,
+                });
+            }
+
+            return Json(new
+            {
+                linked = seerrUser.HasValue,
+                storage = StorageInfo(await SafeTarget("sonarr", ct).ConfigureAwait(false), Config.EpisodeSizeGb * 10),
+                seasons,
+            });
+        });
+    }
+
+    /// <summary>
+    /// Deletes one season, only if it comes from the current user's own request (applies to administrators too).
+    /// Waiting for approval: the season is removed from the request (or the request cancelled).
+    /// Approved / downloading / downloaded: Sonarr stops monitoring it, cancels its downloads and deletes its files.
+    /// </summary>
+    [HttpPost("Series/{tmdbId:int}/Seasons/{seasonNumber:int}/Delete")]
+    [Authorize]
+    public Task<IActionResult> DeleteSeason([FromRoute] int tmdbId, [FromRoute] int seasonNumber, CancellationToken ct = default)
+    {
+        return Guard(async () =>
+        {
+            var (jfId, name) = CurrentUser();
+            int? seerrUser = jfId.HasValue ? await _seerr.ResolveSeerrUserAsync(jfId.Value, name, ct).ConfigureAwait(false) : null;
+            if (seerrUser is null)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "Your Jellyfin account is not linked to Seerr." });
+            }
+
+            var show = await _seerr.GetAsync($"tv/{tmdbId}", null, ct).ConfigureAwait(false);
+            var info = show?["mediaInfo"];
+            var own = ActiveRequests(info).FirstOrDefault(r =>
+                SeerrClient.Int(r["requestedBy"]?["id"]) == seerrUser && RequestSeasons(r).Contains(seasonNumber));
+            if (own is null)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = $"You can only delete seasons you requested yourself. Season {seasonNumber} isn't one of them." });
+            }
+
+            var requestId = SeerrClient.Int(own["id"]) ?? 0;
+            var showName = SeerrClient.Str(show?["name"]) ?? $"TMDB {tmdbId}";
+
+            if (SeerrClient.Int(own["status"]) == 1)
+            {
+                // Still waiting for approval: nothing was downloaded, just take the season out of the request.
+                var remaining = RequestSeasons(own).Where(n => n != seasonNumber).ToList();
+                if (remaining.Count == 0)
+                {
+                    await _seerr.DeleteAsync($"request/{requestId}", seerrUser, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    var edit = new JsonObject
+                    {
+                        ["mediaType"] = "tv",
+                        ["seasons"] = new JsonArray(remaining.Select(n => (JsonNode)n).ToArray()),
+                    };
+                    await _seerr.PutAsync($"request/{requestId}", edit, seerrUser, ct).ConfigureAwait(false);
+                }
+
+                _seerr.ClearCache();
+                _logger.LogInformation("Seerr Bridge: {User} cancelled season {Season} of {Show}", name, seasonNumber, showName);
+                return Json(new { action = "cancelled", message = $"Season {seasonNumber} removed from your request." });
+            }
+
+            var sonarrServer = SeerrClient.Int(info?["serviceId"]);
+            var seriesId = SeerrClient.Int(info?["externalServiceId"]);
+            if (sonarrServer is null || seriesId is null)
+            {
+                return StatusCode(StatusCodes.Status409Conflict, new { message = "This series isn't in Sonarr yet, so there's nothing to delete. Try again in a minute." });
+            }
+
+            var result = await _sonarr.DeleteSeasonAsync(sonarrServer.Value, seriesId.Value, seasonNumber, ct).ConfigureAwait(false);
+            _seerr.MarkSeasonDeleted(tmdbId, seasonNumber);
+            _seerr.ClearCache();
+
+            // Let Jellyfin drop the files from the library, then let Seerr notice the season is gone.
+            _libraryManager.QueueLibraryScan();
+            _seerr.RunJobLater("availability-sync", TimeSpan.FromMinutes(2));
+
+            _logger.LogInformation("Seerr Bridge: {User} deleted season {Season} of {Show}", name, seasonNumber, showName);
+            return Json(new
+            {
+                action = "deleted",
+                filesDeleted = result.FilesDeleted,
+                bytesFreed = result.BytesFreed,
+                downloadsCancelled = result.DownloadsCancelled,
+                message = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Season {0} deleted: {1} file(s), {2:0.#} GB freed{3}.",
+                    seasonNumber,
+                    result.FilesDeleted,
+                    result.BytesFreed / Gb,
+                    result.DownloadsCancelled > 0 ? $", {result.DownloadsCancelled} download(s) cancelled" : string.Empty),
+            });
+        });
+    }
+
+    /// <summary>Non-4K requests on a media item that are not declined.</summary>
+    private static List<JsonObject> ActiveRequests(JsonNode? mediaInfo) =>
+        (mediaInfo?["requests"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+            .Where(r => !SeerrClient.Bool(r["is4k"]) && SeerrClient.Int(r["status"]) != 3)
+            .ToList();
+
+    private static HashSet<int> RequestSeasons(JsonObject request) =>
+        (request["seasons"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+            .Select(s => SeerrClient.Int(s["seasonNumber"]) ?? -1)
+            .ToHashSet();
+
+    private static object MapDownloadNode(JsonObject d) => MapDownload(d);
 
     // ---------------------------------------------------------------- helpers
 

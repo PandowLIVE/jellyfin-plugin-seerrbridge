@@ -85,6 +85,41 @@ public sealed class SeerrClient
         return value;
     }
 
+    public async Task<JsonNode?> PutAsync(string path, JsonNode body, int? asSeerrUser, CancellationToken ct)
+    {
+        using var req = Build(HttpMethod.Put, path, asSeerrUser);
+        req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        return await SendAsync(req, ct).ConfigureAwait(false);
+    }
+
+    // Seasons deleted through the plugin. Seerr keeps reporting them as available until its availability sync runs,
+    // so remember them for a while to show the right state.
+    private readonly ConcurrentDictionary<string, DateTime> _deletedSeasons = new();
+
+    public void MarkSeasonDeleted(int tmdbId, int season) => _deletedSeasons[$"{tmdbId}:{season}"] = DateTime.UtcNow;
+
+    public void ForgetSeasonDeleted(int tmdbId, int season) => _deletedSeasons.TryRemove($"{tmdbId}:{season}", out _);
+
+    public bool WasSeasonDeleted(int tmdbId, int season) =>
+        _deletedSeasons.TryGetValue($"{tmdbId}:{season}", out var at) && DateTime.UtcNow - at < TimeSpan.FromHours(6);
+
+    /// <summary>Runs a Seerr job (e.g. availability-sync) after a delay, in the background.</summary>
+    public void RunJobLater(string jobId, TimeSpan delay)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delay).ConfigureAwait(false);
+                await PostAsync($"settings/jobs/{jobId}/run", new JsonObject(), null, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Seerr Bridge: could not run Seerr job {Job}", jobId);
+            }
+        });
+    }
+
     public async Task<JsonNode?> DeleteAsync(string path, int? asSeerrUser, CancellationToken ct)
     {
         using var req = Build(HttpMethod.Delete, path, asSeerrUser);
