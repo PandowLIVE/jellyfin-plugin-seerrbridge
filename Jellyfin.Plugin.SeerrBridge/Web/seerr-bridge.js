@@ -7,7 +7,7 @@
     'use strict';
 
     if (window.__seerrBridge) return;
-    window.__seerrBridge = { version: '1.1.1' };
+    window.__seerrBridge = { version: '1.2.0' };
 
     const S = { UNKNOWN: 1, PENDING: 2, PROCESSING: 3, PARTIAL: 4, AVAILABLE: 5, BLOCKED: 6, DELETED: 7 };
     const TICK_MS = 500;
@@ -44,11 +44,10 @@
 .sb-hero .sb-buttons .emby-button { margin: 0; }
 .sb-body { padding: 0 2em 1em; }
 .sb-body p { line-height: 1.5; max-width: 70ch; }
-.sb-body .sb-section { margin: 0 -2em; }
 .sb-close { position: absolute; top: .5em; right: .5em; z-index: 2; color: #fff; }
 .sb-toast { position: fixed; left: 50%; bottom: 2em; z-index: 1200; transform: translateX(-50%); max-width: 90vw; padding: .8em 1.3em; border-radius: .3em; background: #333; color: #fff; box-shadow: 0 .3em 1em rgba(0,0,0,.4); }
 .sb-toast.err { background: #a12222; }
-@media (max-width: 600px) { .sb-hero-inner { flex-direction: column; align-items: flex-start; padding: 2em 1.2em 1em; } .sb-hero-inner .card { width: 110px; } .sb-body { padding: 0 1.2em 1em; } .sb-body .sb-section { margin: 0 -1.2em; } }
+@media (max-width: 600px) { .sb-hero-inner { flex-direction: column; align-items: flex-start; padding: 2em 1.2em 1em; } .sb-hero-inner .card { width: 110px; } .sb-body { padding: 0 1.2em 1em; } }
 `;
 
     // ------------------------------------------------------------------ utils
@@ -238,10 +237,34 @@
         h('div', { class: 'cardIndicators' }, indicator(m)));
     }
 
+    const isHoverLayout = () => !/\blayout-(mobile|tv)\b/.test(document.documentElement.className);
+
+    /**
+     * Same DOM as jellyfin-web's cardBuilder for an overflow portrait card, so themes and other plugins
+     * (e.g. Jellyfin Enhanced) treat it like any other card. Titles already in the library carry their real
+     * Jellyfin data-id/data-type/data-serverid; titles that aren't don't get a data-id, so plugins that look
+     * items up by id leave them alone. Extra hooks: data-sb (mediaType:tmdbId), data-sb-type, data-sb-status.
+     */
     function card(m, opts) {
         opts = opts || {};
-        const sub = m.year || '\u00a0';
-        const node = h('div', { class: 'card overflowPortraitCard card-hoverable card-withuserdata sb-card', 'data-sb': key(m), title: m.title },
+        const attrs = {
+            class: 'card overflowPortraitCard' + (isHoverLayout() ? ' card-hoverable' : '') + ' card-withuserdata sb-card',
+            'data-index': opts.index != null ? opts.index : 0,
+            'data-prefix': '',
+            'data-sb': key(m),
+            'data-sb-type': m.mediaType,
+            'data-sb-status': m.status,
+            title: m.title,
+        };
+        if (m.jellyfinId) {
+            Object.assign(attrs, {
+                'data-id': m.jellyfinId,
+                'data-serverid': api().serverId(),
+                'data-type': m.mediaType === 'tv' ? 'Series' : 'Movie',
+                'data-isfolder': m.mediaType === 'tv' ? 'true' : 'false',
+            });
+        }
+        const node = h('div', attrs,
             h('div', { class: 'cardBox cardBox-bottompadded' },
                 h('div', { class: 'cardScalable' },
                     h('div', { class: 'cardPadder cardPadder-overflowPortrait' }),
@@ -249,7 +272,7 @@
                     opts.noOverlay ? null : h('div', { class: 'cardOverlayContainer' }, actionButton(m, 'icon'))),
                 opts.noFooter ? null : h('div', { class: 'cardFooter' },
                     h('div', { class: 'cardText cardTextCentered cardText-first' }, h('bdi', null, m.title)),
-                    h('div', { class: 'cardText cardTextCentered cardText-secondary' }, h('bdi', null, sub)))));
+                    h('div', { class: 'cardText cardTextCentered cardText-secondary' }, h('bdi', null, m.year || ' ')))));
         node._sbMedia = m;
         if (!opts.noOverlay) {
             const open = () => (m.status === S.AVAILABLE && m.jellyfinId ? goToItem(m.jellyfinId) : openModal(m));
@@ -261,7 +284,7 @@
     }
 
     function placeholders(n) {
-        return Array.from({ length: n }, (_, i) => h('div', { class: 'card overflowPortraitCard sb-placeholder' },
+        return Array.from({ length: n }, (_, i) => h('div', { class: 'card overflowPortraitCard sb-placeholder', 'data-index': i },
             h('div', { class: 'cardBox cardBox-bottompadded' },
                 h('div', { class: 'cardScalable' },
                     h('div', { class: 'cardPadder cardPadder-overflowPortrait' }),
@@ -269,16 +292,41 @@
                 h('div', { class: 'cardFooter' }, h('div', { class: 'cardText cardTextCentered' }, ' ')))));
     }
 
-    /** Builds a native-looking home section (title + horizontal scroller) and fills it from a promise of { results }. */
+    /**
+     * Section markup copied from jellyfin-web for each place a row can appear:
+     * home (homesections), search (SearchResultsRow) and details ("More like this").
+     * The items container is a plain .itemsContainer (not is="emby-itemscontainer") so Jellyfin's
+     * item click / multi-select handlers don't treat Seerr titles as library items.
+     */
+    const SECTION_TEMPLATES = {
+        home: {
+            cls: 'verticalSection',
+            html: '<div class="sectionTitleContainer sectionTitleContainer-cards padded-left"><h2 class="sectionTitle sectionTitle-cards"></h2></div>' +
+                '<div is="emby-scroller" class="padded-top-focusscale padded-bottom-focusscale" data-centerfocus="true">' +
+                '<div class="itemsContainer scrollSlider focuscontainer-x"></div></div>',
+        },
+        search: {
+            cls: 'verticalSection',
+            html: '<h2 class="sectionTitle sectionTitle-cards focuscontainer-x padded-left padded-right"></h2>' +
+                '<div is="emby-scroller" data-horizontal="true" data-centerfocus="card" class="padded-top-focusscale padded-bottom-focusscale">' +
+                '<div class="focuscontainer-x itemsContainer scrollSlider"></div></div>',
+        },
+        details: {
+            cls: 'verticalSection detailVerticalSection verticalSection-extrabottompadding',
+            html: '<h2 class="sectionTitle sectionTitle-cards padded-right"></h2>' +
+                '<div is="emby-scroller" class="padded-top-focusscale padded-bottom-focusscale no-padding" data-centerfocus="true">' +
+                '<div class="scrollSlider focuscontainer-x itemsContainer"></div></div>',
+        },
+    };
+
+    /** Builds a native section (title + horizontal scroller) and fills it from a promise of { results }. */
     function row(title, loader, opts) {
         opts = opts || {};
+        const tpl = SECTION_TEMPLATES[opts.variant || 'home'];
         const section = document.createElement('div');
-        section.className = 'verticalSection sb-section';
+        section.className = tpl.cls + ' sb-section';
         // innerHTML so jellyfin-web upgrades <div is="emby-scroller"> (scroll buttons, focus handling) like its own rows.
-        section.innerHTML =
-            '<div class="sectionTitleContainer sectionTitleContainer-cards padded-left"><h2 class="sectionTitle sectionTitle-cards"></h2></div>' +
-            '<div is="emby-scroller" class="padded-top-focusscale padded-bottom-focusscale" data-centerfocus="true">' +
-            '<div class="itemsContainer scrollSlider focuscontainer-x"></div></div>';
+        section.innerHTML = tpl.html;
         section.querySelector('.sectionTitle').textContent = title;
         const list = section.querySelector('.scrollSlider');
         const scroller = section.querySelector('[is="emby-scroller"]');
@@ -287,6 +335,7 @@
         // once the row is on screen, fall back to plain horizontal scrolling with a hidden scrollbar.
         setTimeout(() => { if (!scroller.scroller) scroller.classList.add('emby-scroller', 'sb-fallback'); }, 1500);
         const relayout = () => { try { if (scroller.scroller) scroller.scroller.reload(); } catch (e) { /* ignore */ } };
+        const drop = () => { section.dataset.sbDropped = '1'; section.remove(); };
 
         const note = (text) => list.replaceChildren(h('div', { class: 'sb-note' }, text));
         Promise.all([loader(), refreshStorage()])
@@ -294,13 +343,13 @@
                 let items = (data && data.results) || [];
                 if (opts.filter) items = items.filter(opts.filter);
                 if (!items.length) {
-                    if (opts.emptyText) note(opts.emptyText); else section.remove();
+                    if (opts.emptyText) note(opts.emptyText); else drop();
                     return;
                 }
-                list.replaceChildren(...items.slice(0, opts.limit || 30).map((m) => card(m)));
+                list.replaceChildren(...items.slice(0, opts.limit || 30).map((m, index) => card(m, { index })));
                 relayout();
             })
-            .catch((e) => { if (opts.quiet) section.remove(); else note('Seerr: ' + e.message); });
+            .catch((e) => { if (opts.quiet) drop(); else note('Seerr: ' + e.message); });
         return section;
     }
 
@@ -330,7 +379,7 @@
                     buttons)));
         const body = h('div', { class: 'sb-body' },
             m.overview ? h('p', null, m.overview) : null,
-            row('More like this', () => bridge('Recommendations/' + m.mediaType + '/' + m.id, null, 30 * 60e3), { quiet: true, limit: 20 }));
+            row('More like this', () => bridge('Recommendations/' + m.mediaType + '/' + m.id, null, 30 * 60e3), { variant: 'details', quiet: true, limit: 20 }));
         const dialog = h('div', { class: 'dialog sb-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': m.title },
             h('button', { class: 'paper-icon-button-light sb-close', type: 'button', 'aria-label': 'Close', onclick: closeModal }, icon('close')),
             hero, body);
@@ -384,21 +433,20 @@
 
     const notInLibrary = (m) => m.status !== S.AVAILABLE;
 
-    function renderHome(root) {
-        if (cfg.forYou) root.append(row('Recommended for you', forYouLoader, { quiet: true }));
-        root.append(
-            row('Trending', () => bridge('Discover/trending'), { filter: notInLibrary }),
-            row('Popular movies', () => bridge('Discover/movies'), { filter: notInLibrary }),
-            row('Popular series', () => bridge('Discover/tv'), { filter: notInLibrary }),
-            row('Coming soon', () => bridge('Discover/upcoming'), { quiet: true }));
+    function renderHome(add) {
+        if (cfg.forYou) add(row('Recommended for you', forYouLoader, { quiet: true }));
+        add(row('Trending', () => bridge('Discover/trending'), { filter: notInLibrary }));
+        add(row('Popular movies', () => bridge('Discover/movies'), { filter: notInLibrary }));
+        add(row('Popular series', () => bridge('Discover/tv'), { filter: notInLibrary }));
+        add(row('Coming soon', () => bridge('Discover/upcoming'), { quiet: true }));
     }
 
-    function renderSearch(root, query) {
-        root.append(row('Not in your library? Request it', () => bridge('Search', { query }, 2 * 60e3),
-            { emptyText: 'No results on Seerr for “' + query + '”.' }));
+    function renderSearch(add, query) {
+        add(row('Not in your library? Request it', () => bridge('Search', { query }, 2 * 60e3),
+            { variant: 'search', emptyText: 'No results on Seerr for “' + query + '”.' }));
     }
 
-    async function renderDetails(root, itemId) {
+    async function renderDetails(add, itemId) {
         const client = api();
         let item = await client.getItem(client.getCurrentUserId(), itemId);
         if (item && (item.Type === 'Season' || item.Type === 'Episode') && item.SeriesId) {
@@ -408,7 +456,7 @@
         const tmdb = item.ProviderIds && (item.ProviderIds.Tmdb || item.ProviderIds.tmdb);
         if (!tmdb) return;
         const type = item.Type === 'Series' ? 'tv' : 'movie';
-        root.append(row('More like “' + item.Name + '”', () => bridge('Recommendations/' + type + '/' + tmdb, null, 30 * 60e3), { quiet: true }));
+        add(row('More like “' + item.Name + '”', () => bridge('Recommendations/' + type + '/' + tmdb, null, 30 * 60e3), { variant: 'details', quiet: true }));
     }
 
     function searchQuery(page, r) {
@@ -418,24 +466,38 @@
         return input ? input.value.trim() : '';
     }
 
-    /** Where to mount our content on each page type (null = page not ready yet). */
-    function mountPoint(kind, page) {
+    /**
+     * Where our sections go, as direct siblings of Jellyfin's own (no wrapper element), so selectors like
+     * `.homeSectionsContainer > .verticalSection` match them. null = page not ready yet.
+     */
+    function anchorFor(kind, page) {
         if (kind === 'home') {
             const sections = page.querySelector('.tabContent:not(.hide) .homeSectionsContainer, .homeSectionsContainer');
-            return sections && sections.children.length ? { after: sections } : null;
+            return sections && sections.children.length ? { container: sections } : null;
         }
         if (kind === 'details') {
             const similar = page.querySelector('#similarCollapsible');
             if (similar) return { after: similar };
-            const content = page.querySelector('.detailPageSecondaryContainer, .detailPageContent');
-            return content ? { inside: content } : null;
+            const content = page.querySelector('.detailPageSecondaryContainer');
+            return content ? { container: content } : null;
         }
         if (kind === 'search') {
             const results = page.querySelector('.searchResults');
-            return results ? { after: results } : { inside: page.querySelector('.padded-top, .content-primary') || page };
+            return results ? { after: results } : { container: page.querySelector('.padded-top, .content-primary') || page };
         }
         return null;
     }
+
+    const pageState = new WeakMap(); // page element -> { key, sections[] }
+
+    function clearState(page) {
+        const st = pageState.get(page);
+        if (st) st.sections.forEach((s) => s.remove());
+        pageState.delete(page);
+    }
+
+    /** True when Jellyfin re-rendered the area and wiped sections we didn't remove ourselves. */
+    const wiped = (st) => st.sections.some((s) => !s.isConnected && !s.dataset.sbDropped);
 
     function tick() {
         if (!cfg || !cfg.configured) return;
@@ -444,34 +506,40 @@
         const r = route();
 
         let kind = null;
-        let key = null;
+        let pageKey = null;
         let arg = null;
         if ((r.path === 'home' || r.path === '') && cfg.homeRows) {
-            kind = 'home'; key = 'home';
+            kind = 'home'; pageKey = 'home';
         } else if ((r.path === 'details' || r.path === 'item') && cfg.details && r.params.get('id')) {
-            kind = 'details'; arg = r.params.get('id'); key = 'details:' + arg;
+            kind = 'details'; arg = r.params.get('id'); pageKey = 'details:' + arg;
         } else if (r.path === 'search' && cfg.search) {
             const q = searchQuery(page, r);
             if (q !== search.value) { search.value = q; search.changedAt = Date.now(); }
             if (Date.now() - search.changedAt < SEARCH_DEBOUNCE_MS) return;
-            kind = 'search'; arg = q; key = 'search:' + q;
+            kind = 'search'; arg = q; pageKey = 'search:' + q;
         }
 
-        const existing = page.querySelector('.sb-root');
-        if (!kind || (kind === 'search' && !arg)) { if (existing) existing.remove(); return; }
-        if (existing && existing.dataset.key === key) return;
+        if (!kind || (kind === 'search' && !arg)) { clearState(page); return; }
+        const st = pageState.get(page);
+        if (st && st.key === pageKey && !wiped(st)) return;
 
-        const mount = mountPoint(kind, page);
-        if (!mount) return;
-        if (existing) existing.remove();
+        const anchor = anchorFor(kind, page);
+        if (!anchor) return;
+        clearState(page);
 
-        const root = h('div', { class: 'sb-root', 'data-key': key });
-        if (mount.after) mount.after.after(root); else mount.inside.append(root);
+        const next = { key: pageKey, sections: [] };
+        pageState.set(page, next);
+        let last = anchor.after || null;
+        const add = (section) => {
+            section.dataset.sbKey = pageKey;
+            next.sections.push(section);
+            if (last) { last.after(section); last = section; } else anchor.container.append(section);
+        };
 
         try {
-            if (kind === 'home') renderHome(root);
-            else if (kind === 'search') renderSearch(root, arg);
-            else if (kind === 'details') renderDetails(root, arg).catch(() => root.remove());
+            if (kind === 'home') renderHome(add);
+            else if (kind === 'search') renderSearch(add, arg);
+            else if (kind === 'details') renderDetails(add, arg).catch((e) => console.warn('[SeerrBridge]', e));
         } catch (e) {
             console.warn('[SeerrBridge]', e);
         }

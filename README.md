@@ -57,6 +57,15 @@ dotnet publish Jellyfin.Plugin.SeerrBridge/Jellyfin.Plugin.SeerrBridge.csproj -c
 # copy dist/Jellyfin.Plugin.SeerrBridge.dll to <jellyfin config>/plugins/SeerrBridge_1.0.0.0/ and restart
 ```
 
+## Styling & other plugins
+
+Seerr rows reuse jellyfin-web's own components, so themes, skins and plugins such as Jellyfin Enhanced style and enhance them like built-in rows:
+
+* **Sections** copy the native markup for their page: home (`.verticalSection` directly inside `.homeSectionsContainer`), search (the `SearchResultsRow` layout next to `.searchResults`) and movie/series pages (`.detailVerticalSection` after *More like this*). Each one uses Jellyfin's `emby-scroller`, with its arrow buttons and hidden scrollbar.
+* **Cards** use the same structure as cardBuilder: `.card.overflowPortraitCard > .cardBox > .cardScalable > .cardImageContainer`, plus `.cardOverlayContainer` and `.cardFooter > .cardText`. Status icons use `.cardIndicators .indicator`.
+* Titles **already in your library** carry their real `data-id`, `data-type` and `data-serverid`, so plugins that work on library items apply to them. Titles that aren't in the library have no `data-id`, so those plugins skip them.
+* Extra hooks for your own CSS: `.sb-section`, `.sb-card`, `[data-sb="movie:603"]`, `[data-sb-type="tv"]`, `[data-sb-status="2"]` (1 unknown, 2 requested, 3 downloading, 4 partially available, 5 available).
+
 ## API (all need a Jellyfin login)
 
 | Endpoint | Purpose |
