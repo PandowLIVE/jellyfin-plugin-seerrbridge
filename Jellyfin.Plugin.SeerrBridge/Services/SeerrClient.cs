@@ -19,13 +19,29 @@ namespace Jellyfin.Plugin.SeerrBridge.Services;
 /// <summary>Error returned by Seerr (or raised while talking to it).</summary>
 public sealed class SeerrException : Exception
 {
+    /// <summary>Error with a message from elsewhere (e.g. Seerr's own error text), shown as is.</summary>
     public SeerrException(int statusCode, string message)
         : base(message)
     {
         StatusCode = statusCode;
     }
 
+    private SeerrException(int statusCode, string key, object?[] args)
+        : base(Texts.Get("en", key, args))
+    {
+        StatusCode = statusCode;
+        Key = key;
+        Args = args;
+    }
+
     public int StatusCode { get; }
+
+    /// <summary>Gets the <see cref="Texts"/> key, so the message can be shown in the user's language.</summary>
+    public string? Key { get; }
+
+    public object?[] Args { get; } = Array.Empty<object?>();
+
+    public static SeerrException Keyed(int statusCode, string key, params object?[] args) => new(statusCode, key, args);
 }
 
 /// <summary>Radarr/Sonarr target resolved through Seerr: server, 1080p profile, root folder and its free space.</summary>
@@ -231,7 +247,7 @@ public sealed class SeerrClient
     {
         if (!IsConfigured)
         {
-            throw new SeerrException(503, "Seerr Bridge is not configured yet (Dashboard → Plugins → Seerr Bridge).");
+            throw SeerrException.Keyed(503, "not_configured");
         }
 
         var url = Config.SeerrUrl.Trim().TrimEnd('/') + "/api/v1/" + path.TrimStart('/');
@@ -258,7 +274,7 @@ public sealed class SeerrClient
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "Seerr unreachable at {Url}", req.RequestUri);
-            throw new SeerrException(502, "Seerr is unreachable: " + ex.Message);
+            throw SeerrException.Keyed(502, "seerr_unreachable", ex.Message);
         }
 
         using (res)
@@ -279,15 +295,16 @@ public sealed class SeerrClient
 
             if (!res.IsSuccessStatusCode)
             {
-                var message = Str(body?["message"]) ?? $"Seerr returned {(int)res.StatusCode} {res.ReasonPhrase}";
-                _logger.LogDebug("Seerr {Method} {Url} failed: {Status} {Message}", req.Method, req.RequestUri, (int)res.StatusCode, message);
-                var status = res.StatusCode == HttpStatusCode.Unauthorized ? 502 : (int)res.StatusCode;
+                var message = Str(body?["message"]);
+                _logger.LogDebug("Seerr {Method} {Url} failed: {Status} {Message}", req.Method, req.RequestUri, (int)res.StatusCode, message ?? res.ReasonPhrase);
                 if (res.StatusCode == HttpStatusCode.Unauthorized)
                 {
-                    message = "Seerr rejected the API key. Check the plugin settings.";
+                    throw SeerrException.Keyed(502, "seerr_bad_key");
                 }
 
-                throw new SeerrException(status, message);
+                throw message is null
+                    ? SeerrException.Keyed((int)res.StatusCode, "seerr_error", (int)res.StatusCode, res.ReasonPhrase)
+                    : new SeerrException((int)res.StatusCode, message);
             }
 
             return body;

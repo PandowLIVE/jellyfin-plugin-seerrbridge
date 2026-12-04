@@ -11,94 +11,94 @@
             <form id="SeerrBridgeConfigForm">
                 <div class="verticalSection">
                     <h2 class="sectionTitle">Seerr Bridge</h2>
-                    <p class="fieldDescription">Search, discover and request media from Seerr without leaving Jellyfin. Requests are made as the user's own Seerr account, so Seerr's permissions, quotas and approvals still apply.</p>
+                    <p class="fieldDescription" data-i18n="intro">Search, discover and request media from Seerr without leaving Jellyfin. Requests are made as the user's own Seerr account, so Seerr's permissions, quotas and approvals still apply.</p>
                 </div>
 
-                <h3 class="sectionTitle">Connection</h3>
+                <h3 class="sectionTitle" data-i18n="connection">Connection</h3>
                 <div class="inputContainer">
-                    <label class="inputLabel inputLabelUnfocused" for="SeerrUrl">Seerr URL (from the Jellyfin server)</label>
+                    <label class="inputLabel inputLabelUnfocused" for="SeerrUrl" data-i18n="seerrUrl">Seerr URL (from the Jellyfin server)</label>
                     <input is="emby-input" type="url" id="SeerrUrl" placeholder="http://seerr:5055" required />
-                    <div class="fieldDescription">The address the Jellyfin <b>server</b> uses to reach Seerr, e.g. a Docker service name or LAN IP.</div>
+                    <div class="fieldDescription" data-i18n="seerrUrlHelp">The address the Jellyfin <b>server</b> uses to reach Seerr, e.g. a Docker service name or LAN IP.</div>
                 </div>
                 <div class="inputContainer">
-                    <label class="inputLabel inputLabelUnfocused" for="ApiKey">Seerr API key</label>
+                    <label class="inputLabel inputLabelUnfocused" for="ApiKey" data-i18n="apiKey">Seerr API key</label>
                     <input is="emby-input" type="password" id="ApiKey" autocomplete="off" required />
-                    <div class="fieldDescription">Seerr → Settings → General → API Key. Stored on the server only; never sent to browsers.</div>
+                    <div class="fieldDescription" data-i18n="apiKeyHelp">Seerr → Settings → General → API Key. Stored on the server only; never sent to browsers.</div>
                 </div>
                 <div class="inputContainer">
-                    <label class="inputLabel inputLabelUnfocused" for="PublicSeerrUrl">Public Seerr URL (optional)</label>
+                    <label class="inputLabel inputLabelUnfocused" for="PublicSeerrUrl" data-i18n="publicUrl">Public Seerr URL (optional)</label>
                     <input is="emby-input" type="url" id="PublicSeerrUrl" placeholder="https://requests.example.com" />
-                    <div class="fieldDescription">Used for "Open in Seerr" links in users' browsers. Leave empty to hide them.</div>
+                    <div class="fieldDescription" data-i18n="publicUrlHelp">Used for "Open in Seerr" links in users' browsers. Leave empty to hide them.</div>
                 </div>
                 <div style="margin: 1em 0 2em;">
-                    <button is="emby-button" type="button" id="SeerrTest" class="raised button-alt block"><span>Save &amp; test connection</span></button>
+                    <button is="emby-button" type="button" id="SeerrTest" class="raised button-alt block"><span data-i18n="test">Save &amp; test connection</span></button>
                     <div id="SeerrTestResult" class="fieldDescription" style="margin-top: .8em; white-space: pre-line;"></div>
                 </div>
 
-                <h3 class="sectionTitle">Quality (1080p)</h3>
+                <h3 class="sectionTitle" data-i18n="quality">Quality (1080p)</h3>
                 <div class="selectContainer">
-                    <label class="selectLabel" for="MovieProfileId">Radarr quality profile</label>
+                    <label class="selectLabel" for="MovieProfileId" data-i18n="radarrProfile">Radarr quality profile</label>
                     <select is="emby-select" id="MovieProfileId"><option value="0">Auto-detect</option></select>
                 </div>
                 <div class="selectContainer">
-                    <label class="selectLabel" for="TvProfileId">Sonarr quality profile</label>
+                    <label class="selectLabel" for="TvProfileId" data-i18n="sonarrProfile">Sonarr quality profile</label>
                     <select is="emby-select" id="TvProfileId"><option value="0">Auto-detect</option></select>
                 </div>
                 <div class="inputContainer">
-                    <label class="inputLabel inputLabelUnfocused" for="QualityKeyword">Auto-detect keyword</label>
+                    <label class="inputLabel inputLabelUnfocused" for="QualityKeyword" data-i18n="keyword">Auto-detect keyword</label>
                     <input is="emby-input" type="text" id="QualityKeyword" />
-                    <div class="fieldDescription">With "Auto-detect", the first profile whose name contains this text is used (e.g. "HD-1080p").</div>
+                    <div class="fieldDescription" data-i18n="keywordHelp">With "Auto-detect", the first profile whose name contains this text is used (e.g. "HD-1080p").</div>
                 </div>
                 <div class="checkboxContainer checkboxContainer-withDescription">
                     <label class="emby-checkbox-label">
                         <input is="emby-checkbox" type="checkbox" id="SendProfileOverride" />
-                        <span>Send quality profile with each request</span>
+                        <span data-i18n="sendProfile">Send quality profile with each request</span>
                     </label>
-                    <div class="fieldDescription checkboxFieldDescription">Seerr only applies it for users with the <b>Advanced Requests</b> permission. Alternatively, make your 1080p profile the default for the Radarr/Sonarr servers in Seerr.</div>
+                    <div class="fieldDescription checkboxFieldDescription" data-i18n="sendProfileHelp">Seerr only applies it for users with the <b>Advanced Requests</b> permission. Alternatively, make your 1080p profile the default for the Radarr/Sonarr servers in Seerr.</div>
                 </div>
 
                 <div class="checkboxContainer checkboxContainer-withDescription">
                     <label class="emby-checkbox-label">
                         <input is="emby-checkbox" type="checkbox" id="TvFirstSeasonOnly" />
-                        <span>Series: download only one season at a time</span>
+                        <span data-i18n="oneSeason">Series: download only one season at a time</span>
                     </label>
-                    <div class="fieldDescription checkboxFieldDescription">Requests season 1 of a new series; once you have it, the button gets the next season. Turn off to request every missing season at once.</div>
+                    <div class="fieldDescription checkboxFieldDescription" data-i18n="oneSeasonHelp">Requests season 1 of a new series; once you have it, the button gets the next season. Turn off to request every missing season at once.</div>
                 </div>
 
-                <h3 class="sectionTitle">Storage guard</h3>
-                <p class="fieldDescription">The download button is disabled when the target root folder doesn't have room. Free space is read from Radarr/Sonarr through Seerr.</p>
+                <h3 class="sectionTitle" data-i18n="storage">Storage guard</h3>
+                <p class="fieldDescription" data-i18n="storageHelp">The download button is disabled when the target root folder doesn't have room. Free space is read from Radarr/Sonarr through Seerr.</p>
                 <div class="inputContainer">
-                    <label class="inputLabel inputLabelUnfocused" for="ReserveFreeSpaceGb">Always keep free (GB)</label>
+                    <label class="inputLabel inputLabelUnfocused" for="ReserveFreeSpaceGb" data-i18n="reserve">Always keep free (GB)</label>
                     <input is="emby-input" type="number" id="ReserveFreeSpaceGb" min="0" step="1" />
                 </div>
                 <div class="inputContainer">
-                    <label class="inputLabel inputLabelUnfocused" for="MovieSizeGb">Estimated 1080p movie size (GB)</label>
+                    <label class="inputLabel inputLabelUnfocused" for="MovieSizeGb" data-i18n="movieSize">Estimated 1080p movie size (GB)</label>
                     <input is="emby-input" type="number" id="MovieSizeGb" min="0" step="0.5" />
                 </div>
                 <div class="inputContainer">
-                    <label class="inputLabel inputLabelUnfocused" for="EpisodeSizeGb">Estimated 1080p episode size (GB)</label>
+                    <label class="inputLabel inputLabelUnfocused" for="EpisodeSizeGb" data-i18n="episodeSize">Estimated 1080p episode size (GB)</label>
                     <input is="emby-input" type="number" id="EpisodeSizeGb" min="0" step="0.1" />
                 </div>
 
-                <h3 class="sectionTitle">Interface</h3>
-                <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="EnableHomeRows" /><span>Discover rows on the home screen (trending, popular, coming soon)</span></label></div>
-                <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="EnablePersonalRecommendations" /><span>"Recommended for you" row based on each user's watch history</span></label></div>
-                <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="EnableSearch" /><span>Seerr results in Jellyfin search</span></label></div>
-                <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="EnableDetailRecommendations" /><span>"More like this" on movie/series pages</span></label></div>
-                <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="EnableRequestsPage" /><span>Discover &amp; Requests page (search bar, request status, download speed and time left)</span></label></div>
+                <h3 class="sectionTitle" data-i18n="interface">Interface</h3>
+                <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="EnableHomeRows" /><span data-i18n="homeRows">Discover rows on the home screen (trending, popular, coming soon)</span></label></div>
+                <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="EnablePersonalRecommendations" /><span data-i18n="forYou">"Recommended for you" row based on each user's watch history</span></label></div>
+                <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="EnableSearch" /><span data-i18n="search">Seerr results in Jellyfin search</span></label></div>
+                <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="EnableDetailRecommendations" /><span data-i18n="details">"More like this" on movie/series pages</span></label></div>
+                <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="EnableRequestsPage" /><span data-i18n="hub">Discover &amp; Requests page (search bar, request status, download speed and time left)</span></label></div>
 
-                <h3 class="sectionTitle">Advanced</h3>
+                <h3 class="sectionTitle" data-i18n="advanced">Advanced</h3>
                 <div class="checkboxContainer checkboxContainer-withDescription">
-                    <label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="AllowUnmappedUsers" /><span>Let users without a Seerr account request</span></label>
-                    <div class="fieldDescription checkboxFieldDescription">Their requests are made as the API key owner (usually the Seerr admin, so they're auto-approved).</div>
+                    <label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="AllowUnmappedUsers" /><span data-i18n="unmapped">Let users without a Seerr account request</span></label>
+                    <div class="fieldDescription checkboxFieldDescription" data-i18n="unmappedHelp">Their requests are made as the API key owner (usually the Seerr admin, so they're auto-approved).</div>
                 </div>
                 <div class="checkboxContainer checkboxContainer-withDescription">
-                    <label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="InjectClientScript" /><span>Inject the interface into jellyfin-web automatically</span></label>
-                    <div class="fieldDescription checkboxFieldDescription">Uses the File Transformation plugin if it's installed, otherwise edits index.html. Restart Jellyfin after changing this.</div>
+                    <label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="InjectClientScript" /><span data-i18n="inject">Add the interface to jellyfin-web automatically</span></label>
+                    <div class="fieldDescription checkboxFieldDescription" data-i18n="injectHelp">Adds the Seerr Bridge script and the Discover menu link to the web client as it is served. Turn off only if you load /SeerrBridge/client.js yourself. Restart Jellyfin after changing this.</div>
                 </div>
 
                 <div>
-                    <button is="emby-button" type="submit" class="raised button-submit block emby-button"><span>Save</span></button>
+                    <button is="emby-button" type="submit" class="raised button-submit block emby-button"><span data-i18n="save">Save</span></button>
                 </div>
             </form>
         </div>
@@ -113,11 +113,94 @@
             var selects = ['MovieProfileId', 'TvProfileId'];
             var bools = ['SendProfileOverride', 'TvFirstSeasonOnly', 'EnableHomeRows', 'EnablePersonalRecommendations', 'EnableSearch', 'EnableDetailRecommendations', 'EnableRequestsPage', 'AllowUnmappedUsers', 'InjectClientScript'];
 
+            // ---- i18n: follows the Jellyfin display language; English for anything missing.
+            var I18N = {
+                fr: {
+                    intro: 'Recherchez, découvrez et demandez des médias depuis Seerr sans quitter Jellyfin. Les demandes sont faites avec le compte Seerr de chaque utilisateur : les permissions, quotas et validations de Seerr s\'appliquent toujours.',
+                    connection: 'Connexion',
+                    seerrUrl: 'URL de Seerr (depuis le serveur Jellyfin)',
+                    seerrUrlHelp: 'L\'adresse utilisée par le <b>serveur</b> Jellyfin pour joindre Seerr, par ex. un nom de service Docker ou une IP locale.',
+                    apiKey: 'Clé API Seerr',
+                    apiKeyHelp: 'Seerr → Paramètres → Général → Clé API. Conservée uniquement sur le serveur, jamais envoyée aux navigateurs.',
+                    publicUrl: 'URL publique de Seerr (facultatif)',
+                    publicUrlHelp: 'Utilisée pour les liens « Ouvrir dans Seerr » dans le navigateur des utilisateurs. Laissez vide pour les masquer.',
+                    test: 'Enregistrer et tester la connexion',
+                    quality: 'Qualité (1080p)',
+                    radarrProfile: 'Profil de qualité Radarr',
+                    sonarrProfile: 'Profil de qualité Sonarr',
+                    keyword: 'Mot-clé de détection automatique',
+                    keywordHelp: 'Avec « Détection automatique », le premier profil dont le nom contient ce texte est utilisé (par ex. « HD-1080p »).',
+                    sendProfile: 'Envoyer le profil de qualité avec chaque demande',
+                    sendProfileHelp: 'Seerr ne l\'applique que pour les utilisateurs ayant la permission <b>Demandes avancées</b>. Sinon, définissez votre profil 1080p par défaut pour les serveurs Radarr/Sonarr dans Seerr.',
+                    oneSeason: 'Séries : télécharger une seule saison à la fois',
+                    oneSeasonHelp: 'Demande la saison 1 d\'une nouvelle série ; une fois disponible, le bouton propose la saison suivante. Désactivez pour demander toutes les saisons manquantes d\'un coup.',
+                    storage: 'Protection de l\'espace disque',
+                    storageHelp: 'Le bouton de téléchargement est désactivé quand le dossier racine cible manque de place. L\'espace libre est lu depuis Radarr/Sonarr via Seerr.',
+                    reserve: 'Toujours garder libre (Go)',
+                    movieSize: 'Taille estimée d\'un film 1080p (Go)',
+                    episodeSize: 'Taille estimée d\'un épisode 1080p (Go)',
+                    interface: 'Interface',
+                    homeRows: 'Rangées Découvrir sur l\'accueil (tendances, populaires, prochainement)',
+                    forYou: 'Rangée « Recommandé pour vous » selon l\'historique de chaque utilisateur',
+                    search: 'Résultats Seerr dans la recherche Jellyfin',
+                    details: '« Titres similaires » sur les pages de films et séries',
+                    hub: 'Page Découvrir et Demandes (barre de recherche, état des demandes, vitesse et temps restant)',
+                    advanced: 'Avancé',
+                    unmapped: 'Autoriser les utilisateurs sans compte Seerr à faire des demandes',
+                    unmappedHelp: 'Leurs demandes sont faites avec le propriétaire de la clé API (en général l\'admin Seerr, donc validées automatiquement).',
+                    inject: 'Ajouter l\'interface à jellyfin-web automatiquement',
+                    injectHelp: 'Ajoute le script Seerr Bridge et le lien Découvrir au client web lorsqu\'il est servi. Ne désactivez que si vous chargez /SeerrBridge/client.js vous-même. Redémarrez Jellyfin après modification.',
+                    save: 'Enregistrer',
+                    autoDetect: 'Détection automatique',
+                    currently: 'actuellement : {0}',
+                    profileN: 'Profil n°{0}',
+                    testing: 'Test en cours…',
+                    connected: 'Connecté à Seerr {0}',
+                    noServer: '{0} : aucun serveur non-4K configuré dans Seerr',
+                    defaultProfile: 'profil par défaut',
+                    gbFree: '{0} Go libres',
+                    linked: '{0} utilisateur(s) Seerr lié(s) à des comptes Jellyfin',
+                    notLinked: ' — votre compte n\'est pas lié',
+                    failed: 'Échec'
+                },
+                en: {
+                    autoDetect: 'Auto-detect',
+                    currently: 'currently: {0}',
+                    profileN: 'Profile #{0}',
+                    testing: 'Testing…',
+                    connected: 'Connected to Seerr {0}',
+                    noServer: '{0}: no non-4K server configured in Seerr',
+                    defaultProfile: 'default profile',
+                    gbFree: '{0} GB free',
+                    linked: '{0} Seerr user(s) linked to Jellyfin accounts',
+                    notLinked: ' — your account is not linked',
+                    failed: 'Failed'
+                }
+            };
+
+            function locale() { return document.documentElement.getAttribute('lang') || navigator.language || 'en'; }
+            function lang() { var two = locale().split(/[-_]/)[0].toLowerCase(); return I18N[two] ? two : 'en'; }
+            function t(key) {
+                var s = (I18N[lang()] || {})[key];
+                if (s == null) s = I18N.en[key];
+                if (s == null) return key;
+                var args = Array.prototype.slice.call(arguments, 1);
+                return s.replace(/\{(\d+)\}/g, function (_, i) { return args[i] != null ? args[i] : ''; });
+            }
+
+            function translatePage() {
+                if (lang() === 'en') return; // the markup is already in English
+                [].forEach.call(page.querySelectorAll('[data-i18n]'), function (el) {
+                    var s = I18N[lang()][el.getAttribute('data-i18n')];
+                    if (s) el.innerHTML = s; // trusted strings defined above (some contain <b>)
+                });
+            }
+
             function $(id) { return page.querySelector('#' + id); }
 
             function ensureOption(select, value, label) {
                 if (![].some.call(select.options, function (o) { return o.value === String(value); })) {
-                    select.add(new Option(label || ('Profile #' + value), value));
+                    select.add(new Option(label || (value === 0 || value === '0' ? t('autoDetect') : t('profileN', value)), value));
                 }
             }
 
@@ -126,7 +209,11 @@
                 return ApiClient.getPluginConfiguration(pluginId).then(function (c) {
                     text.forEach(function (k) { $(k).value = c[k] || ''; });
                     nums.forEach(function (k) { $(k).value = c[k]; });
-                    selects.forEach(function (k) { ensureOption($(k), c[k]); $(k).value = String(c[k] || 0); });
+                    selects.forEach(function (k) {
+                        $(k).options[0].text = t('autoDetect');
+                        ensureOption($(k), c[k]);
+                        $(k).value = String(c[k] || 0);
+                    });
                     bools.forEach(function (k) { $(k).checked = !!c[k]; });
                     Dashboard.hideLoadingMsg();
                     return c;
@@ -146,43 +233,49 @@
             function fillProfiles(select, target) {
                 var current = select.value;
                 select.innerHTML = '';
-                select.add(new Option('Auto-detect' + (target && target.profileName ? ' (currently: ' + target.profileName + ')' : ''), '0'));
+                select.add(new Option(t('autoDetect') + (target && target.profileName ? ' (' + t('currently', target.profileName) + ')' : ''), '0'));
                 ((target && target.profiles) || []).forEach(function (p) { select.add(new Option(p.name, String(p.id))); });
                 ensureOption(select, current);
                 select.value = current;
             }
 
-            function describe(name, t) {
-                if (!t) return '✗ ' + name + ': no non-4K server configured in Seerr';
-                return '✓ ' + name + ' "' + t.server + '" → ' + (t.profileName || 'default profile') + ', ' +
-                    (t.rootFolder || '?') + (t.freeGb != null ? ' (' + t.freeGb + ' GB free)' : '');
+            function describe(name, x) {
+                if (!x) return '✗ ' + t('noServer', name);
+                return '✓ ' + name + ' "' + x.server + '" → ' + (x.profileName || t('defaultProfile')) + ', ' +
+                    (x.rootFolder || '?') + (x.freeGb != null ? ' (' + t('gbFree', x.freeGb.toLocaleString(locale())) + ')' : '');
             }
 
             function test() {
                 var out = $('SeerrTestResult');
-                out.textContent = 'Testing…';
+                out.textContent = t('testing');
                 save().then(function () {
-                    return ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('SeerrBridge/Admin/Test'), dataType: 'json' });
+                    return ApiClient.ajax({
+                        type: 'GET',
+                        url: ApiClient.getUrl('SeerrBridge/Admin/Test'),
+                        dataType: 'json',
+                        headers: { 'X-SeerrBridge-Lang': locale() }
+                    });
                 }).then(function (r) {
                     fillProfiles($('MovieProfileId'), r.radarr);
                     fillProfiles($('TvProfileId'), r.sonarr);
                     out.textContent = [
-                        '✓ Connected to Seerr ' + (r.version || ''),
+                        '✓ ' + t('connected', r.version || ''),
                         describe('Radarr', r.radarr),
                         describe('Sonarr', r.sonarr),
-                        r.linkedUsers + ' Seerr user(s) linked to Jellyfin accounts' + (r.adminLinked ? '' : ' — your account is not linked')
+                        t('linked', r.linkedUsers) + (r.adminLinked ? '' : t('notLinked'))
                     ].join('\n');
                 }).catch(function (e) {
                     var done = function (msg) { out.textContent = '✗ ' + msg; };
                     if (e && typeof e.json === 'function') {
-                        e.json().then(function (b) { done((b && (b.message || b.Message)) || e.statusText); }, function () { done(e.statusText || 'Failed'); });
+                        e.json().then(function (b) { done((b && (b.message || b.Message)) || e.statusText); }, function () { done(e.statusText || t('failed')); });
                     } else {
-                        done((e && e.message) || 'Failed');
+                        done((e && e.message) || t('failed'));
                     }
                 });
             }
 
             page.addEventListener('pageshow', function () {
+                translatePage();
                 load().then(function (c) { if (c.SeerrUrl && c.ApiKey) test(); });
             });
 

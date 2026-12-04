@@ -72,6 +72,23 @@ Only seasons from **your own** Seerr request can be deleted. This applies to adm
 
 Sonarr is reached with the address and API key configured in Seerr (Seerr → Settings → Services), so that address must also be reachable from the Jellyfin server.
 
+## Languages
+
+The interface is available in **English** and **French** and follows each user's Jellyfin display language
+(Profile → Display → Language), falling back to the browser language and then English. This covers:
+
+- the buttons, rows, Discover/Requests pages, the season list, confirmations and toasts,
+- the messages from the server (request sent, not enough storage, season deleted, errors),
+- the plugin settings page in the dashboard,
+- numbers, sizes (GB / Go), speeds, dates and relative times, formatted for that language.
+
+Titles, overviews and posters from Seerr (search, trending, upcoming, recommendations, seasons) are requested in the
+user's language too. The **Popular movies** and **Popular series** rows are the exception: Seerr returns them in
+its own display language (Seerr → Settings → General → Display Language).
+
+To add a language, copy the `en` block in `Web/seerr-bridge.js` (`I18N`), `Services/Texts.cs` and
+`Configuration/configPage.html`, translate it, and give it the two-letter language code. Missing keys fall back to English.
+
 ## Styling & other plugins
 
 Seerr rows reuse jellyfin-web's own components, so themes, skins and plugins such as Jellyfin Enhanced style and enhance them like built-in rows:

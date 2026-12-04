@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
@@ -61,7 +62,28 @@ public class SeerrBridgeController : ControllerBase
         _logger = logger;
     }
 
+    private static readonly Regex LanguagePattern = new("^[a-zA-Z]{2,3}([-_][a-zA-Z0-9]{2,4})?$", RegexOptions.Compiled);
+
     private static PluginConfiguration Config => Plugin.Instance?.Configuration ?? new PluginConfiguration();
+
+    /// <summary>Gets the user's Jellyfin display language, sent by the web client (e.g. "fr", "en-US").</summary>
+    private string? UserLanguage
+    {
+        get
+        {
+            var lang = Request.Headers["X-SeerrBridge-Lang"].ToString();
+            return LanguagePattern.IsMatch(lang) ? lang.Replace('_', '-') : null;
+        }
+    }
+
+    /// <summary>Message in the user's language.</summary>
+    private string L(string key, params object?[] args) => Texts.Get(UserLanguage, key, args);
+
+    /// <summary>Query string fragment so Seerr returns titles and overviews in the user's language.</summary>
+    private string Lq => UserLanguage is { } l ? "&language=" + Uri.EscapeDataString(l) : string.Empty;
+
+    /// <summary>Adds the user's language to a Seerr path that has no query string yet.</summary>
+    private string WithLang(string path) => UserLanguage is { } l ? path + "?language=" + Uri.EscapeDataString(l) : path;
 
     /// <summary>The browser-side script (loaded by jellyfin-web).</summary>
     [HttpGet("client.js")]
@@ -110,7 +132,7 @@ public class SeerrBridgeController : ControllerBase
             }
 
             var q = Uri.EscapeDataString(query.Trim());
-            var data = await _seerr.GetAsync($"search?query={q}&page={Math.Max(1, page)}", TimeSpan.FromMinutes(2), ct).ConfigureAwait(false);
+            var data = await _seerr.GetAsync($"search?query={q}&page={Math.Max(1, page)}{Lq}", TimeSpan.FromMinutes(2), ct).ConfigureAwait(false);
             return Json(new
             {
                 results = MapResults(data?["results"]),
@@ -131,7 +153,7 @@ public class SeerrBridgeController : ControllerBase
                 return NotFound();
             }
 
-            var data = await _seerr.GetAsync($"{path}?page={Math.Max(1, page)}", TimeSpan.FromMinutes(15), ct).ConfigureAwait(false);
+            var data = await _seerr.GetAsync($"{path}?page={Math.Max(1, page)}{Lq}", TimeSpan.FromMinutes(15), ct).ConfigureAwait(false);
             return Json(new { results = MapResults(data?["results"]) });
         });
     }
@@ -232,7 +254,7 @@ public class SeerrBridgeController : ControllerBase
             var type = NormalizeType(mediaType);
             if (type is null || tmdbId <= 0)
             {
-                return BadRequest(new { message = "Invalid media." });
+                return BadRequest(new { message = L("invalid_media") });
             }
 
             // 1. Who is asking?
@@ -247,7 +269,7 @@ public class SeerrBridgeController : ControllerBase
             {
                 return StatusCode(StatusCodes.Status403Forbidden, new
                 {
-                    message = "Your Jellyfin account is not linked to Seerr. Sign in to Seerr once with your Jellyfin account, or ask an admin to import you."
+                    message = L("not_linked")
                 });
             }
 
@@ -255,7 +277,7 @@ public class SeerrBridgeController : ControllerBase
             var target = await _seerr.GetArrTargetAsync(type == "movie" ? "radarr" : "sonarr", ct).ConfigureAwait(false);
             if (target is null)
             {
-                return StatusCode(StatusCodes.Status409Conflict, new { message = $"No {(type == "movie" ? "Radarr" : "Sonarr")} server is configured in Seerr." });
+                return StatusCode(StatusCodes.Status409Conflict, new { message = L("no_arr", type == "movie" ? "Radarr" : "Sonarr") });
             }
 
             var body = new JsonObject
@@ -266,7 +288,7 @@ public class SeerrBridgeController : ControllerBase
             };
 
             double requiredGb;
-            string what = "Movie";
+            string what = L("what_movie");
             if (type == "tv")
             {
                 var show = await _seerr.GetAsync($"tv/{tmdbId}", null, ct).ConfigureAwait(false);
@@ -279,7 +301,7 @@ public class SeerrBridgeController : ControllerBase
                         .FirstOrDefault(s => SeerrClient.Int(s["seasonNumber"]) == season);
                     if (target1 is null)
                     {
-                        return NotFound(new { message = $"Season {season} doesn't exist." });
+                        return NotFound(new { message = L("season_not_found", season) });
                     }
 
                     seasons = new List<int> { season.Value };
@@ -293,14 +315,14 @@ public class SeerrBridgeController : ControllerBase
 
                 if (seasons.Count == 0)
                 {
-                    return StatusCode(StatusCodes.Status409Conflict, new { message = "Every season is already available or requested." });
+                    return StatusCode(StatusCodes.Status409Conflict, new { message = L("all_requested") });
                 }
 
                 body["seasons"] = new JsonArray(seasons.Select(s => (JsonNode)s).ToArray());
                 requiredGb = Math.Max(1, episodes) * Config.EpisodeSizeGb;
                 what = seasons.Count == 1
-                    ? $"Season {seasons[0]}"
-                    : $"Seasons {string.Join(", ", seasons)}";
+                    ? L("what_season", seasons[0])
+                    : L("what_seasons", string.Join(", ", seasons));
             }
             else
             {
@@ -314,7 +336,7 @@ public class SeerrBridgeController : ControllerBase
                 {
                     return StatusCode(StatusCodes.Status507InsufficientStorage, new
                     {
-                        message = string.Format(CultureInfo.InvariantCulture, "Not enough storage: {0:0} GB free, ~{1:0} GB needed (+{2:0} GB kept in reserve).", freeGb, requiredGb, Config.ReserveFreeSpaceGb)
+                        message = L("no_space", freeGb, requiredGb, Config.ReserveFreeSpaceGb)
                     });
                 }
             }
@@ -343,8 +365,8 @@ public class SeerrBridgeController : ControllerBase
                 mediaStatus,
                 profile = target.ProfileName,
                 message = requestStatus == 2
-                    ? $"{what} requested in {target.ProfileName ?? "1080p"} — download starting."
-                    : $"{what} requested — waiting for approval.",
+                    ? L("requested_approved", what, target.ProfileName ?? "1080p")
+                    : L("requested_pending", what),
             });
         });
     }
@@ -433,7 +455,7 @@ public class SeerrBridgeController : ControllerBase
             int? seerrUser = jfId.HasValue ? await _seerr.ResolveSeerrUserAsync(jfId.Value, name, ct).ConfigureAwait(false) : null;
             if (!isAdmin && seerrUser is null)
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new { message = "Your Jellyfin account is not linked to Seerr." });
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = L("not_linked_short") });
             }
 
             // Admins act as the API key owner; everyone else as themselves, so Seerr's own rules apply.
@@ -455,7 +477,7 @@ public class SeerrBridgeController : ControllerBase
         {
             try
             {
-                details = await _seerr.GetAsync($"{type}/{tmdbId}", TimeSpan.FromHours(6), ct).ConfigureAwait(false);
+                details = await _seerr.GetAsync(WithLang($"{type}/{tmdbId}"), TimeSpan.FromHours(6), ct).ConfigureAwait(false);
             }
             catch (SeerrException)
             {
@@ -542,7 +564,7 @@ public class SeerrBridgeController : ControllerBase
         {
             var (jfId, name) = CurrentUser();
             int? seerrUser = jfId.HasValue ? await _seerr.ResolveSeerrUserAsync(jfId.Value, name, ct).ConfigureAwait(false) : null;
-            var show = await _seerr.GetAsync($"tv/{tmdbId}", null, ct).ConfigureAwait(false);
+            var show = await _seerr.GetAsync(WithLang($"tv/{tmdbId}"), null, ct).ConfigureAwait(false);
             var info = show?["mediaInfo"];
 
             var seasonStatus = (info?["seasons"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
@@ -636,7 +658,7 @@ public class SeerrBridgeController : ControllerBase
             int? seerrUser = jfId.HasValue ? await _seerr.ResolveSeerrUserAsync(jfId.Value, name, ct).ConfigureAwait(false) : null;
             if (seerrUser is null)
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new { message = "Your Jellyfin account is not linked to Seerr." });
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = L("not_linked_short") });
             }
 
             var show = await _seerr.GetAsync($"tv/{tmdbId}", null, ct).ConfigureAwait(false);
@@ -645,7 +667,7 @@ public class SeerrBridgeController : ControllerBase
                 SeerrClient.Int(r["requestedBy"]?["id"]) == seerrUser && RequestSeasons(r).Contains(seasonNumber));
             if (own is null)
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new { message = $"You can only delete seasons you requested yourself. Season {seasonNumber} isn't one of them." });
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = L("only_own_seasons", seasonNumber) });
             }
 
             var requestId = SeerrClient.Int(own["id"]) ?? 0;
@@ -671,14 +693,14 @@ public class SeerrBridgeController : ControllerBase
 
                 _seerr.ClearCache();
                 _logger.LogInformation("Seerr Bridge: {User} cancelled season {Season} of {Show}", name, seasonNumber, showName);
-                return Json(new { action = "cancelled", message = $"Season {seasonNumber} removed from your request." });
+                return Json(new { action = "cancelled", message = L("season_removed", seasonNumber) });
             }
 
             var sonarrServer = SeerrClient.Int(info?["serviceId"]);
             var seriesId = SeerrClient.Int(info?["externalServiceId"]);
             if (sonarrServer is null || seriesId is null)
             {
-                return StatusCode(StatusCodes.Status409Conflict, new { message = "This series isn't in Sonarr yet, so there's nothing to delete. Try again in a minute." });
+                return StatusCode(StatusCodes.Status409Conflict, new { message = L("not_in_sonarr") });
             }
 
             var result = await _sonarr.DeleteSeasonAsync(sonarrServer.Value, seriesId.Value, seasonNumber, ct).ConfigureAwait(false);
@@ -696,13 +718,9 @@ public class SeerrBridgeController : ControllerBase
                 filesDeleted = result.FilesDeleted,
                 bytesFreed = result.BytesFreed,
                 downloadsCancelled = result.DownloadsCancelled,
-                message = string.Format(
-                    CultureInfo.InvariantCulture,
-                    "Season {0} deleted: {1} file(s), {2:0.#} GB freed{3}.",
-                    seasonNumber,
-                    result.FilesDeleted,
-                    result.BytesFreed / Gb,
-                    result.DownloadsCancelled > 0 ? $", {result.DownloadsCancelled} download(s) cancelled" : string.Empty),
+                message = result.DownloadsCancelled > 0
+                    ? L("season_deleted_dl", seasonNumber, result.FilesDeleted, result.BytesFreed / Gb, result.DownloadsCancelled)
+                    : L("season_deleted", seasonNumber, result.FilesDeleted, result.BytesFreed / Gb),
             });
         });
     }
@@ -769,11 +787,11 @@ public class SeerrBridgeController : ControllerBase
 
     private async Task<List<MediaCard>> RecommendationsFor(string type, int tmdbId, CancellationToken ct)
     {
-        var data = await _seerr.GetAsync($"{type}/{tmdbId}/recommendations?page=1", TimeSpan.FromHours(6), ct).ConfigureAwait(false);
+        var data = await _seerr.GetAsync($"{type}/{tmdbId}/recommendations?page=1{Lq}", TimeSpan.FromHours(6), ct).ConfigureAwait(false);
         var results = MapResults(data?["results"], type);
         if (results.Count == 0)
         {
-            data = await _seerr.GetAsync($"{type}/{tmdbId}/similar?page=1", TimeSpan.FromHours(6), ct).ConfigureAwait(false);
+            data = await _seerr.GetAsync($"{type}/{tmdbId}/similar?page=1{Lq}", TimeSpan.FromHours(6), ct).ConfigureAwait(false);
             results = MapResults(data?["results"], type);
         }
 
@@ -905,7 +923,7 @@ public class SeerrBridgeController : ControllerBase
         }
         catch (SeerrException ex)
         {
-            return StatusCode(ex.StatusCode is >= 400 and < 600 ? ex.StatusCode : 502, new { message = ex.Message });
+            return StatusCode(ex.StatusCode is >= 400 and < 600 ? ex.StatusCode : 502, new { message = ex.Key is null ? ex.Message : L(ex.Key, ex.Args) });
         }
         catch (OperationCanceledException)
         {

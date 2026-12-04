@@ -112,14 +112,14 @@ public sealed class SonarrClient
     {
         var servers = await _seerr.GetAsync("settings/sonarr", TimeSpan.FromMinutes(5), ct).ConfigureAwait(false) as JsonArray;
         var server = (servers ?? new JsonArray()).OfType<JsonObject>().FirstOrDefault(s => SeerrClient.Int(s["id"]) == sonarrServerId)
-            ?? throw new SeerrException(409, "The Sonarr server for this series is no longer configured in Seerr.");
+            ?? throw SeerrException.Keyed(409, "sonarr_gone");
 
         var host = SeerrClient.Str(server["hostname"]) ?? "localhost";
         var port = SeerrClient.Int(server["port"]) ?? 8989;
         var ssl = SeerrClient.Bool(server["useSsl"]);
         var basePath = (SeerrClient.Str(server["baseUrl"]) ?? string.Empty).Trim('/');
         var url = $"{(ssl ? "https" : "http")}://{host}:{port}/{(basePath.Length > 0 ? basePath + "/" : string.Empty)}api/v3/";
-        var key = SeerrClient.Str(server["apiKey"]) ?? throw new SeerrException(409, "Seerr has no API key for this Sonarr server.");
+        var key = SeerrClient.Str(server["apiKey"]) ?? throw SeerrException.Keyed(409, "sonarr_no_key");
         return (url, key);
     }
 
@@ -142,7 +142,7 @@ public sealed class SonarrClient
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "Sonarr unreachable at {Url}", req.RequestUri);
-            throw new SeerrException(502, $"Sonarr is unreachable from the Jellyfin server ({req.RequestUri?.Host}). It must be reachable at the address configured in Seerr.");
+            throw SeerrException.Keyed(502, "sonarr_unreachable", req.RequestUri?.Host);
         }
 
         using (res)
@@ -150,7 +150,7 @@ public sealed class SonarrClient
             var text = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             if (!res.IsSuccessStatusCode)
             {
-                throw new SeerrException((int)res.StatusCode, $"Sonarr returned {(int)res.StatusCode} for {method} {path}.");
+                throw SeerrException.Keyed((int)res.StatusCode, "sonarr_error", (int)res.StatusCode, $"{method} {path}");
             }
 
             if (string.IsNullOrWhiteSpace(text))

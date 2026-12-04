@@ -7,7 +7,7 @@
     'use strict';
 
     if (window.__seerrBridge) return;
-    window.__seerrBridge = { version: '1.5.0' };
+    window.__seerrBridge = { version: '1.6.0' };
 
     const S = { UNKNOWN: 1, PENDING: 2, PROCESSING: 3, PARTIAL: 4, AVAILABLE: 5, BLOCKED: 6, DELETED: 7 };
     const TICK_MS = 500;
@@ -74,6 +74,101 @@
 @media (max-width: 600px) { .sb-hero-inner { flex-direction: column; align-items: flex-start; padding: 2em 1.2em 1em; } .sb-hero-inner .card { width: 110px; } .sb-body { padding: 0 1.2em 1em; } }
 `;
 
+    // ------------------------------------------------------------------ i18n
+    //
+    // The language follows the user's Jellyfin display language (jellyfin-web sets it on <html lang>),
+    // falling back to the browser's. To add a language, add a block with the same keys; missing keys fall
+    // back to English. Plurals use Intl.PluralRules categories (one / other).
+
+    const I18N = {
+        en: {
+            play: 'Play', inLibrary: 'In library', requested: 'Requested', downloading: 'Downloading', unavailable: 'Unavailable',
+            noArrServer: 'No {arr} server in Seerr', noSpace: 'Not enough free space', noSpaceLeft: 'Not enough free space ({gb} left)',
+            storageFull: 'Storage full', dlNextSeason: 'Download next season · 1080p', dlSeason1: 'Download season 1 · 1080p',
+            getRest: 'Get the rest in 1080p', download1080: 'Download 1080p', qualityProfile: 'Quality profile: {name}',
+            inYourLibrary: 'In your library', partlyInLibrary: 'Partly in your library', requestFailed: 'Request failed',
+            requestedFallback: 'requested', openInSeerr: 'Open in Seerr', moreLikeThis: 'More like this', close: 'Close',
+            series: 'Series', movie: 'Movie', recommended: 'Recommended for you', trending: 'Trending',
+            popularMovies: 'Popular movies', popularSeries: 'Popular series', comingSoon: 'Coming soon',
+            notInLibrary: 'Not in your library? Request it', noResults: 'No results on Seerr for “{q}”.',
+            moreLike: 'More like “{name}”', discover: 'Discover', requests: 'Requests', requestsAndDownloads: 'Requests & downloads',
+            searchPlaceholder: 'Search movies & series to request…', searchAria: 'Search Seerr', moreResults: 'More results',
+            resultsFor: 'Results for “{q}”', declined: 'Declined', failed: 'Failed', available: 'Available',
+            waitingApproval: 'Waiting for approval', partiallyAvailable: 'Partially available', completed: 'Completed',
+            searchingRelease: 'Searching for a release', timeLeft: '{d} left', doneAt: 'done ~{t}',
+            requestedLooking: 'Requested — looking for a release', notRequested: 'Not requested', deleted: 'Deleted',
+            requestedBy: 'requested by {name}', downloadSeasonTitle: 'Download season {n} in 1080p', downloadSeasonAria: 'Download season {n}',
+            removeSeasonTitle: 'Remove season {n} from your request', deleteSeasonTitle: 'Delete season {n} from disk',
+            deleteSeasonAria: 'Delete season {n}', confirmRemoveSeason: 'Remove season {n} of “{title}” from your request?',
+            confirmDeleteSeason: 'Delete season {n} of “{title}”?\n\nIts episode files will be permanently removed from disk, any download in progress is cancelled, and it won\'t be downloaded again unless you request it.',
+            seasonDeleted: 'Season deleted', seasonN: 'Season {n}', seasonsN: 'Seasons {list}',
+            episodes: { one: '{count} episode', other: '{count} episodes' },
+            noSeasons: 'No seasons found.', loadingSeasons: 'Loading seasons…', openInLibrary: 'Open in library', seasons: 'Seasons',
+            cancelRequest: 'Cancel request', confirmCancel: 'Cancel the request for “{title}”?', requestCancelled: 'Request cancelled',
+            loading: 'Loading…', showMore: 'Show more', latestRequests: 'Latest requests', mine: 'Mine', everyone: 'Everyone',
+            moviesDisk: 'Movies disk: {gb} free', seriesDisk: 'Series disk: {gb} free',
+            downloadingCount: { one: '{count} downloading', other: '{count} downloading' }, atSpeed: ' at {speed}',
+            nothingDownloading: 'Nothing downloading right now', notLinked: 'Your Jellyfin account is not linked to Seerr yet.',
+            noRequests: 'No requests yet — find something in Discover.', seerrError: 'Seerr: {msg}',
+            units: ['B', 'KB', 'MB', 'GB', 'TB'], perSecond: '/s', dur: { s: 's', min: 'min', h: 'h', d: 'd' },
+        },
+        fr: {
+            play: 'Lire', inLibrary: 'Dans la bibliothèque', requested: 'Demandé', downloading: 'En téléchargement', unavailable: 'Indisponible',
+            noArrServer: 'Aucun serveur {arr} dans Seerr', noSpace: 'Espace disque insuffisant', noSpaceLeft: 'Espace disque insuffisant ({gb} restants)',
+            storageFull: 'Stockage plein', dlNextSeason: 'Télécharger la saison suivante · 1080p', dlSeason1: 'Télécharger la saison 1 · 1080p',
+            getRest: 'Télécharger le reste en 1080p', download1080: 'Télécharger en 1080p', qualityProfile: 'Profil de qualité : {name}',
+            inYourLibrary: 'Dans votre bibliothèque', partlyInLibrary: 'En partie dans votre bibliothèque', requestFailed: 'La demande a échoué',
+            requestedFallback: 'demandé', openInSeerr: 'Ouvrir dans Seerr', moreLikeThis: 'Titres similaires', close: 'Fermer',
+            series: 'Série', movie: 'Film', recommended: 'Recommandé pour vous', trending: 'Tendances',
+            popularMovies: 'Films populaires', popularSeries: 'Séries populaires', comingSoon: 'Prochainement',
+            notInLibrary: 'Pas dans votre bibliothèque ? Demandez-le', noResults: 'Aucun résultat sur Seerr pour « {q} ».',
+            moreLike: 'Dans la lignée de « {name} »', discover: 'Découvrir', requests: 'Demandes', requestsAndDownloads: 'Demandes et téléchargements',
+            searchPlaceholder: 'Rechercher des films et séries à demander…', searchAria: 'Rechercher sur Seerr', moreResults: 'Plus de résultats',
+            resultsFor: 'Résultats pour « {q} »', declined: 'Refusée', failed: 'Échec', available: 'Disponible',
+            waitingApproval: 'En attente de validation', partiallyAvailable: 'Partiellement disponible', completed: 'Terminée',
+            searchingRelease: 'Recherche d\'une version', timeLeft: 'encore {d}', doneAt: 'fin vers {t}',
+            requestedLooking: 'Demandée — recherche d\'une version', notRequested: 'Non demandée', deleted: 'Supprimée',
+            requestedBy: 'demandé par {name}', downloadSeasonTitle: 'Télécharger la saison {n} en 1080p', downloadSeasonAria: 'Télécharger la saison {n}',
+            removeSeasonTitle: 'Retirer la saison {n} de votre demande', deleteSeasonTitle: 'Supprimer la saison {n} du disque',
+            deleteSeasonAria: 'Supprimer la saison {n}', confirmRemoveSeason: 'Retirer la saison {n} de « {title} » de votre demande ?',
+            confirmDeleteSeason: 'Supprimer la saison {n} de « {title} » ?\n\nSes fichiers d\'épisodes seront définitivement supprimés du disque, tout téléchargement en cours sera annulé, et elle ne sera plus téléchargée sauf si vous la redemandez.',
+            seasonDeleted: 'Saison supprimée', seasonN: 'Saison {n}', seasonsN: 'Saisons {list}',
+            episodes: { one: '{count} épisode', other: '{count} épisodes' },
+            noSeasons: 'Aucune saison trouvée.', loadingSeasons: 'Chargement des saisons…', openInLibrary: 'Ouvrir dans la bibliothèque', seasons: 'Saisons',
+            cancelRequest: 'Annuler la demande', confirmCancel: 'Annuler la demande pour « {title} » ?', requestCancelled: 'Demande annulée',
+            loading: 'Chargement…', showMore: 'Afficher plus', latestRequests: 'Dernières demandes', mine: 'Les miennes', everyone: 'Tout le monde',
+            moviesDisk: 'Disque films : {gb} libres', seriesDisk: 'Disque séries : {gb} libres',
+            downloadingCount: { one: '{count} en téléchargement', other: '{count} en téléchargement' }, atSpeed: ' à {speed}',
+            nothingDownloading: 'Aucun téléchargement en cours', notLinked: 'Votre compte Jellyfin n\'est pas encore lié à Seerr.',
+            noRequests: 'Aucune demande pour l\'instant — trouvez quelque chose dans Découvrir.', seerrError: 'Seerr : {msg}',
+            units: ['o', 'Ko', 'Mo', 'Go', 'To'], perSecond: '/s', dur: { s: 's', min: 'min', h: 'h', d: 'j' },
+        },
+    };
+
+    /** Full locale of the Jellyfin UI, e.g. "fr", "en-US". */
+    function locale() {
+        return document.documentElement.getAttribute('lang') || navigator.language || 'en';
+    }
+
+    function langCode() {
+        const two = locale().split(/[-_]/)[0].toLowerCase();
+        return I18N[two] ? two : 'en';
+    }
+
+    /** Translates a key, filling {placeholders}. Pass { count } for plural keys. */
+    function t(key, vars) {
+        const dict = I18N[langCode()];
+        let s = dict[key] != null ? dict[key] : I18N.en[key];
+        if (s == null) return key;
+        if (typeof s === 'object' && !Array.isArray(s)) {
+            const cat = new Intl.PluralRules(locale()).select((vars && vars.count) || 0);
+            s = s[cat] || s.other;
+        }
+        return String(s).replace(/\{(\w+)\}/g, (_, k) => (vars && vars[k] != null ? vars[k] : ''));
+    }
+
+    const word = (key) => I18N[langCode()][key] || I18N.en[key];
+
     // ------------------------------------------------------------------ utils
 
     function h(tag, attrs, ...children) {
@@ -106,7 +201,7 @@
         const url = client.getUrl(path, query);
         const res = await fetch(url, {
             method: method || 'GET',
-            headers: { Authorization: 'MediaBrowser Token="' + client.accessToken() + '"', Accept: 'application/json' },
+            headers: { Authorization: 'MediaBrowser Token="' + client.accessToken() + '"', Accept: 'application/json', 'X-SeerrBridge-Lang': locale() },
         });
         let data = null;
         try { data = await res.json(); } catch (e) { /* empty body */ }
@@ -119,7 +214,7 @@
     }
 
     function cached(path, query, ttlMs) {
-        const key = path + '?' + new URLSearchParams(query || {}).toString();
+        const key = locale() + '|' + path + '?' + new URLSearchParams(query || {}).toString();
         const hit = memo.get(key);
         if (hit && Date.now() - hit.at < ttlMs) return hit.promise;
         const promise = call(path, query).catch((e) => { memo.delete(key); throw e; });
@@ -165,35 +260,35 @@
 
     function state(m) {
         if (m.status === S.AVAILABLE) {
-            return m.jellyfinId ? { label: 'Play', icon: 'play_arrow', primary: true } : { label: 'In library', icon: 'check', disabled: true };
+            return m.jellyfinId ? { label: t('play'), icon: 'play_arrow', primary: true } : { label: t('inLibrary'), icon: 'check', disabled: true };
         }
-        if (m.status === S.PENDING) return { label: 'Requested', icon: 'schedule', disabled: true };
-        if (m.status === S.PROCESSING) return { label: 'Downloading', icon: 'hourglass_empty', disabled: true };
-        if (m.status === S.BLOCKED) return { label: 'Unavailable', icon: 'block', disabled: true };
+        if (m.status === S.PENDING) return { label: t('requested'), icon: 'schedule', disabled: true };
+        if (m.status === S.PROCESSING) return { label: t('downloading'), icon: 'hourglass_empty', disabled: true };
+        if (m.status === S.BLOCKED) return { label: t('unavailable'), icon: 'block', disabled: true };
 
         const st = storage && storage[m.mediaType];
         if (st && !st.ok) {
             const why = st.reason === 'not-configured'
-                ? 'No ' + (m.mediaType === 'movie' ? 'Radarr' : 'Sonarr') + ' server in Seerr'
-                : 'Not enough free space' + (st.freeGb != null ? ' (' + st.freeGb + ' GB left)' : '');
-            return { label: 'Storage full', icon: 'block', disabled: true, title: why };
+                ? t('noArrServer', { arr: m.mediaType === 'movie' ? 'Radarr' : 'Sonarr' })
+                : (st.freeGb != null ? t('noSpaceLeft', { gb: fmtBytes(st.freeGb * 1e9) }) : t('noSpace'));
+            return { label: t('storageFull'), icon: 'block', disabled: true, title: why };
         }
         return {
             label: m.mediaType === 'tv' && cfg.tvFirstSeasonOnly
-                ? (m.status === S.PARTIAL ? 'Download next season · 1080p' : 'Download season 1 · 1080p')
-                : (m.status === S.PARTIAL ? 'Get the rest in 1080p' : 'Download 1080p'),
+                ? (m.status === S.PARTIAL ? t('dlNextSeason') : t('dlSeason1'))
+                : (m.status === S.PARTIAL ? t('getRest') : t('download1080')),
             icon: 'file_download',
             primary: true,
-            title: st && st.profile ? 'Quality profile: ' + st.profile : null,
+            title: st && st.profile ? t('qualityProfile', { name: st.profile }) : null,
         };
     }
 
     function indicator(m) {
         const map = {
-            [S.AVAILABLE]: ['playedIndicator', 'check', 'In your library'],
-            [S.PARTIAL]: ['playedIndicator', 'check', 'Partly in your library'],
-            [S.PROCESSING]: ['countIndicator', 'hourglass_empty', 'Downloading'],
-            [S.PENDING]: ['countIndicator', 'schedule', 'Requested'],
+            [S.AVAILABLE]: ['playedIndicator', 'check', t('inYourLibrary')],
+            [S.PARTIAL]: ['playedIndicator', 'check', t('partlyInLibrary')],
+            [S.PROCESSING]: ['countIndicator', 'hourglass_empty', t('downloading')],
+            [S.PENDING]: ['countIndicator', 'schedule', t('requested')],
         };
         const hit = map[m.status];
         if (!hit) return null;
@@ -231,10 +326,10 @@
         try {
             const res = await call('SeerrBridge/Request', { mediaType: m.mediaType, tmdbId: m.id }, 'POST');
             m.status = res.mediaStatus || (res.requestStatus === 2 ? S.PROCESSING : S.PENDING);
-            toast('“' + m.title + '” — ' + (res.message || 'requested'));
+            toast('“' + m.title + '” — ' + (res.message || t('requestedFallback')));
             memo.clear();
         } catch (e) {
-            toast(e.message || 'Request failed', 'err');
+            toast(e.message || t('requestFailed'), 'err');
             if (e.status === 507) await refreshStorage(true);
         } finally {
             delete btn.dataset.busy;
@@ -388,7 +483,7 @@
                 list.replaceChildren(...items.slice(0, opts.limit || 30).map((m, index) => card(m, { index })));
                 relayout();
             })
-            .catch((e) => { if (opts.quiet) drop(); else note('Seerr: ' + e.message); });
+            .catch((e) => { if (opts.quiet) drop(); else note(t('seerrError', { msg: e.message })); });
         return section;
     }
 
@@ -408,19 +503,19 @@
         const btn = actionButton(m, 'text');
         const buttons = h('div', { class: 'sb-buttons', 'data-sb': key(m) }, btn,
             cfg.publicUrl ? h('a', { class: 'emby-button raised button-alt sb-link-external', href: cfg.publicUrl + '/' + m.mediaType + '/' + m.id, target: '_blank', rel: 'noopener' },
-                icon('open_in_new'), h('span', null, 'Open in Seerr')) : null);
+                icon('open_in_new'), h('span', null, t('openInSeerr'))) : null);
         const hero = h('div', { class: 'sb-hero', style: m.backdrop ? 'background-image:url("' + m.backdrop + '")' : null },
             h('div', { class: 'sb-hero-inner' },
                 card(m, { noOverlay: true, noFooter: true }),
                 h('div', null,
                     h('h2', null, m.title),
-                    h('div', { class: 'sb-meta' }, [m.year, m.mediaType === 'tv' ? 'Series' : 'Movie', m.rating ? '★ ' + m.rating.toFixed(1) : null].filter(Boolean).join(' · ')),
+                    h('div', { class: 'sb-meta' }, [m.year, m.mediaType === 'tv' ? t('series') : t('movie'), m.rating ? '★ ' + new Intl.NumberFormat(locale(), { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(m.rating) : null].filter(Boolean).join(' · ')),
                     buttons)));
         const body = h('div', { class: 'sb-body' },
             m.overview ? h('p', null, m.overview) : null,
-            row('More like this', () => bridge('Recommendations/' + m.mediaType + '/' + m.id, null, 30 * 60e3), { variant: 'details', quiet: true, limit: 20 }));
+            row(t('moreLikeThis'), () => bridge('Recommendations/' + m.mediaType + '/' + m.id, null, 30 * 60e3), { variant: 'details', quiet: true, limit: 20 }));
         const dialog = h('div', { class: 'dialog sb-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': m.title },
-            h('button', { class: 'paper-icon-button-light sb-close', type: 'button', 'aria-label': 'Close', onclick: closeModal }, icon('close')),
+            h('button', { class: 'paper-icon-button-light sb-close', type: 'button', 'aria-label': t('close'), onclick: closeModal }, icon('close')),
             hero, body);
         const overlay = h('div', { class: 'sb-modal', onclick: (e) => { if (e.target === overlay) closeModal(); } }, dialog);
         document.body.append(overlay);
@@ -454,7 +549,7 @@
     }
 
     function forYouLoader() {
-        const key = 'sb-foryou-' + api().getCurrentUserId();
+        const key = 'sb-foryou-' + api().getCurrentUserId() + '-' + locale();
         try {
             const c = JSON.parse(sessionStorage.getItem(key) || 'null');
             if (c && Date.now() - c.at < 30 * 60e3) return Promise.resolve(c.data);
@@ -473,16 +568,16 @@
     const notInLibrary = (m) => m.status !== S.AVAILABLE;
 
     function renderHome(add) {
-        if (cfg.forYou) add(row('Recommended for you', forYouLoader, { quiet: true }));
-        add(row('Trending', () => bridge('Discover/trending'), { filter: notInLibrary }));
-        add(row('Popular movies', () => bridge('Discover/movies'), { filter: notInLibrary }));
-        add(row('Popular series', () => bridge('Discover/tv'), { filter: notInLibrary }));
-        add(row('Coming soon', () => bridge('Discover/upcoming'), { quiet: true }));
+        if (cfg.forYou) add(row(t('recommended'), forYouLoader, { quiet: true }));
+        add(row(t('trending'), () => bridge('Discover/trending'), { filter: notInLibrary }));
+        add(row(t('popularMovies'), () => bridge('Discover/movies'), { filter: notInLibrary }));
+        add(row(t('popularSeries'), () => bridge('Discover/tv'), { filter: notInLibrary }));
+        add(row(t('comingSoon'), () => bridge('Discover/upcoming'), { quiet: true }));
     }
 
     function renderSearch(add, query) {
-        add(row('Not in your library? Request it', () => bridge('Search', { query }, 2 * 60e3),
-            { variant: 'search', emptyText: 'No results on Seerr for “' + query + '”.' }));
+        add(row(t('notInLibrary'), () => bridge('Search', { query }, 2 * 60e3),
+            { variant: 'search', emptyText: t('noResults', { q: query }) }));
     }
 
     async function renderDetails(add, itemId) {
@@ -495,7 +590,7 @@
         const tmdb = item.ProviderIds && (item.ProviderIds.Tmdb || item.ProviderIds.tmdb);
         if (!tmdb) return;
         const type = item.Type === 'Series' ? 'tv' : 'movie';
-        add(row('More like “' + item.Name + '”', () => bridge('Recommendations/' + type + '/' + tmdb, null, 30 * 60e3), { variant: 'details', quiet: true }));
+        add(row(t('moreLike', { name: item.Name }), () => bridge('Recommendations/' + type + '/' + tmdb, null, 30 * 60e3), { variant: 'details', quiet: true }));
     }
 
     function searchQuery(page, r) {
@@ -602,27 +697,31 @@
 
     function fmtBytes(n) {
         if (n == null) return '';
-        const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+        const u = word('units');
         let i = 0;
         while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
-        return (n >= 100 || i === 0 ? n.toFixed(0) : n.toFixed(1)) + ' ' + u[i];
+        const digits = n >= 100 || i === 0 ? 0 : 1;
+        return new Intl.NumberFormat(locale(), { maximumFractionDigits: digits, minimumFractionDigits: digits }).format(n) + '\u00a0' + u[i];
     }
+
+    const fmtSpeed = (bps) => fmtBytes(bps) + word('perSecond');
 
     function fmtDuration(sec) {
         if (sec == null || !isFinite(sec)) return '';
+        const u = word('dur');
         sec = Math.round(sec);
-        if (sec < 60) return sec + ' s';
+        if (sec < 60) return sec + '\u00a0' + u.s;
         const m = Math.round(sec / 60);
-        if (m < 60) return m + ' min';
+        if (m < 60) return m + '\u00a0' + u.min;
         const hrs = Math.floor(m / 60);
-        if (hrs < 24) return hrs + ' h ' + String(m % 60).padStart(2, '0') + ' min';
-        return Math.floor(hrs / 24) + ' d ' + (hrs % 24) + ' h';
+        if (hrs < 24) return hrs + '\u00a0' + u.h + ' ' + String(m % 60).padStart(2, '0') + '\u00a0' + u.min;
+        return Math.floor(hrs / 24) + '\u00a0' + u.d + ' ' + (hrs % 24) + '\u00a0' + u.h;
     }
 
     function fmtAgo(iso) {
         const t = Date.parse(iso);
         if (!t) return '';
-        const rtf = new Intl.RelativeTimeFormat(navigator.language, { numeric: 'auto' });
+        const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' });
         const s = (t - Date.now()) / 1000;
         const steps = [[60, 'second'], [3600, 'minute', 60], [86400, 'hour', 3600], [604800, 'day', 86400], [2629800, 'week', 604800], [Infinity, 'month', 2629800]];
         for (const [limit, unit, div] of steps) {
@@ -636,8 +735,8 @@
         if (!t) return '';
         const d = new Date(t);
         const sameDay = d.toDateString() === new Date().toDateString();
-        return sameDay ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-            : d.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+        return sameDay ? d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })
+            : d.toLocaleString(locale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' });
     }
 
     function hubTabs(active) {
@@ -647,13 +746,13 @@
             onclick: () => { location.hash = '#/' + HUB_ROUTE + '?tab=' + id; },
         }, h('div', { class: 'emby-button-foreground' }, label));
         return h('div', { class: 'sb-hub-tabs padded-left padded-right' },
-            h('div', { class: 'emby-tabs-slider' }, tab('discover', 'Discover'), tab('requests', 'Requests')));
+            h('div', { class: 'emby-tabs-slider' }, tab('discover', t('discover')), tab('requests', t('requests'))));
     }
 
     // ---- Discover tab: search bar + results grid, or discovery rows when the search is empty
 
     function renderDiscover(add) {
-        const input = h('input', { type: 'text', class: 'searchfields-txtSearch emby-input', placeholder: 'Search movies & series to request…', autocomplete: 'off', 'aria-label': 'Search Seerr' });
+        const input = h('input', { type: 'text', class: 'searchfields-txtSearch emby-input', placeholder: t('searchPlaceholder'), autocomplete: 'off', 'aria-label': t('searchAria') });
         input.value = hub.query;
         add(h('div', { class: 'padded-left padded-right searchFields sb-hub-search' },
             h('div', { class: 'searchFieldsInner flex align-items-center justify-content-center' },
@@ -672,28 +771,28 @@
             const my = ++seq;
             results.replaceChildren();
             if (!q) {
-                if (cfg.forYou) results.append(row('Recommended for you', forYouLoader, { quiet: true }));
+                if (cfg.forYou) results.append(row(t('recommended'), forYouLoader, { quiet: true }));
                 results.append(
-                    row('Trending', () => bridge('Discover/trending'), { filter: notInLibrary }),
-                    row('Popular movies', () => bridge('Discover/movies'), { filter: notInLibrary }),
-                    row('Popular series', () => bridge('Discover/tv'), { filter: notInLibrary }),
-                    row('Coming soon', () => bridge('Discover/upcoming'), { quiet: true }));
+                    row(t('trending'), () => bridge('Discover/trending'), { filter: notInLibrary }),
+                    row(t('popularMovies'), () => bridge('Discover/movies'), { filter: notInLibrary }),
+                    row(t('popularSeries'), () => bridge('Discover/tv'), { filter: notInLibrary }),
+                    row(t('comingSoon'), () => bridge('Discover/upcoming'), { quiet: true }));
                 return;
             }
             const grid = asItemsContainer(h('div', { class: 'itemsContainer vertical-wrap padded-left padded-right' }, placeholders(12, 'portrait')));
-            const more = h('button', { type: 'button', class: 'emby-button raised sb-more hide' }, h('span', null, 'More results'));
+            const more = h('button', { type: 'button', class: 'emby-button raised sb-more hide' }, h('span', null, t('moreResults')));
             results.append(h('div', { class: 'verticalSection sb-section' },
-                h('h2', { class: 'sectionTitle sectionTitle-cards padded-left padded-right' }, 'Results for “' + q + '”'),
+                h('h2', { class: 'sectionTitle sectionTitle-cards padded-left padded-right' }, t('resultsFor', { q })),
                 grid, h('div', { class: 'padded-left padded-right' }, more)));
             let page = 1;
             const load = (first) => Promise.all([bridge('Search', { query: q, page }, 2 * 60e3), refreshStorage()]).then(([data]) => {
                 if (my !== seq) return;
                 const items = (data && data.results) || [];
                 const cards = items.map((m, index) => card(m, { index, shape: 'portrait' }));
-                if (first) grid.replaceChildren(...(cards.length ? cards : [h('div', { class: 'sb-note' }, 'No results on Seerr for “' + q + '”.')]));
+                if (first) grid.replaceChildren(...(cards.length ? cards : [h('div', { class: 'sb-note' }, t('noResults', { q }))]));
                 else grid.append(...cards);
                 more.classList.toggle('hide', !(data && data.totalPages > page));
-            }).catch((e) => { if (my === seq) grid.replaceChildren(h('div', { class: 'sb-note' }, 'Seerr: ' + e.message)); });
+            }).catch((e) => { if (my === seq) grid.replaceChildren(h('div', { class: 'sb-note' }, t('seerrError', { msg: e.message }))); });
             more.onclick = () => { page++; load(false); };
             load(true);
         };
@@ -706,14 +805,14 @@
     // ---- Requests tab: latest requests, status, download progress, speed and time left
 
     function requestState(r) {
-        if (r.status === 3) return ['Declined', 'block'];
-        if (r.status === 4) return ['Failed', 'error_outline'];
-        if (r.mediaStatus === S.AVAILABLE) return ['Available', 'check'];
-        if (r.downloads.length) return ['Downloading', 'file_download'];
-        if (r.status === 1) return ['Waiting for approval', 'schedule'];
-        if (r.mediaStatus === S.PARTIAL) return ['Partially available', 'check'];
-        if (r.status === 5) return ['Completed', 'check'];
-        return ['Searching for a release', 'search'];
+        if (r.status === 3) return [t('declined'), 'block', 'declined'];
+        if (r.status === 4) return [t('failed'), 'error_outline', 'failed'];
+        if (r.mediaStatus === S.AVAILABLE) return [t('available'), 'check', 'available'];
+        if (r.downloads.length) return [t('downloading'), 'file_download', 'downloading'];
+        if (r.status === 1) return [t('waitingApproval'), 'schedule', 'pending'];
+        if (r.mediaStatus === S.PARTIAL) return [t('partiallyAvailable'), 'check', 'partial'];
+        if (r.status === 5) return [t('completed'), 'check', 'completed'];
+        return [t('searchingRelease'), 'search', 'searching'];
     }
 
     function progressBar(p) {
@@ -731,11 +830,11 @@
         const p = total ? 1 - left / total : 0;
         const stalled = r.downloads.every((d) => d.status && !/download/i.test(d.status));
         const facts = [
-            Math.round(p * 100) + '%',
+            new Intl.NumberFormat(locale(), { style: 'percent' }).format(Math.floor(p * 100) / 100),
             fmtBytes(total - left) + ' / ' + fmtBytes(total),
-            speed ? fmtBytes(speed) + '/s' : (stalled ? r.downloads[0].status : null),
-            secs ? fmtDuration(secs) + ' left' : null,
-            eta && secs ? 'done ~' + fmtEta(eta) : null,
+            speed ? fmtSpeed(speed) : (stalled ? r.downloads[0].status : null),
+            secs ? t('timeLeft', { d: fmtDuration(secs) }) : null,
+            eta && secs ? t('doneAt', { t: fmtEta(eta) }) : null,
         ].filter(Boolean).join(' · ');
         const eps = r.downloads.map((d) => d.episode).filter(Boolean);
         return h('div', { class: 'sb-dl' },
@@ -746,33 +845,33 @@
 
     // ---- Seasons panel (series on the Requests page)
 
-    const SEASON_STATES = {
-        available: ['In your library', 'check'],
-        partial: ['Partly in your library', 'check'],
-        downloading: ['Downloading', 'file_download'],
-        pending: ['Waiting for approval', 'schedule'],
-        requested: ['Requested — looking for a release', 'search'],
-        missing: ['Not requested', 'remove'],
-        deleted: ['Deleted', 'delete_outline'],
-    };
+    const SEASON_STATES = () => ({
+        available: [t('inYourLibrary'), 'check'],
+        partial: [t('partlyInLibrary'), 'check'],
+        downloading: [t('downloading'), 'file_download'],
+        pending: [t('waitingApproval'), 'schedule'],
+        requested: [t('requestedLooking'), 'search'],
+        missing: [t('notRequested'), 'remove'],
+        deleted: [t('deleted'), 'delete_outline'],
+    });
 
     function seasonRow(r, s, storageInfo, reload) {
-        const [label, ic] = SEASON_STATES[s.state] || [s.state, 'help_outline'];
-        const who = !s.mine && s.requestedBy && s.state !== 'missing' ? ' · requested by ' + s.requestedBy : '';
+        const [label, ic] = SEASON_STATES()[s.state] || [s.state, 'help_outline'];
+        const who = !s.mine && s.requestedBy && s.state !== 'missing' ? ' · ' + t('requestedBy', { name: s.requestedBy }) : '';
         const actions = h('div', { class: 'sb-season-actions' });
 
         if (s.canDownload) {
             const full = storageInfo && storageInfo.ok === false;
             actions.append(h('button', {
                 type: 'button', class: 'paper-icon-button-light', disabled: full,
-                title: full ? 'Not enough free space' : 'Download season ' + s.number + ' in 1080p',
-                'aria-label': 'Download season ' + s.number,
+                title: full ? t('noSpace') : t('downloadSeasonTitle', { n: s.number }),
+                'aria-label': t('downloadSeasonAria', { n: s.number }),
                 onclick: async (e) => {
                     const btn = e.currentTarget;
                     btn.disabled = true;
                     try {
                         const res = await call('SeerrBridge/Request', { mediaType: 'tv', tmdbId: r.tmdbId, season: s.number }, 'POST');
-                        toast('“' + r.title + '” — ' + (res.message || 'requested'));
+                        toast('“' + r.title + '” — ' + (res.message || t('requestedFallback')));
                         memo.clear();
                         reload();
                     } catch (err) { btn.disabled = false; toast(err.message, 'err'); }
@@ -784,18 +883,18 @@
             const pending = s.state === 'pending';
             actions.append(h('button', {
                 type: 'button', class: 'paper-icon-button-light sb-season-delete',
-                title: pending ? 'Remove season ' + s.number + ' from your request' : 'Delete season ' + s.number + ' from disk',
-                'aria-label': 'Delete season ' + s.number,
+                title: pending ? t('removeSeasonTitle', { n: s.number }) : t('deleteSeasonTitle', { n: s.number }),
+                'aria-label': t('deleteSeasonAria', { n: s.number }),
                 onclick: async (e) => {
                     const question = pending
-                        ? 'Remove season ' + s.number + ' of “' + r.title + '” from your request?'
-                        : 'Delete season ' + s.number + ' of “' + r.title + '”?\n\nIts episode files will be permanently removed from disk, any download in progress is cancelled, and it won\'t be downloaded again unless you request it.';
+                        ? t('confirmRemoveSeason', { n: s.number, title: r.title })
+                        : t('confirmDeleteSeason', { n: s.number, title: r.title });
                     if (!confirm(question)) return;
                     const btn = e.currentTarget;
                     btn.disabled = true;
                     try {
                         const res = await call('SeerrBridge/Series/' + r.tmdbId + '/Seasons/' + s.number + '/Delete', null, 'POST');
-                        toast(res.message || 'Season deleted');
+                        toast(res.message || t('seasonDeleted'));
                         memo.clear();
                         refreshStorage(true);
                         reload();
@@ -806,8 +905,8 @@
 
         return h('div', { class: 'sb-season', 'data-sb-season': s.number, 'data-sb-state': s.state, 'data-sb-mine': s.mine ? 'true' : 'false' },
             h('div', { class: 'sb-season-main' },
-                h('div', { class: 'listItemBodyText' }, s.name || 'Season ' + s.number,
-                    s.episodes ? h('span', { class: 'secondary' }, ' · ' + s.episodes + ' episodes') : null),
+                h('div', { class: 'listItemBodyText' }, s.name || t('seasonN', { n: s.number }),
+                    s.episodes ? h('span', { class: 'secondary' }, ' · ' + t('episodes', { count: s.episodes })) : null),
                 h('div', { class: 'listItemBodyText secondary sb-req-state' }, icon(ic), h('span', null, label + who)),
                 s.downloads && s.downloads.length ? downloadBlock({ downloads: s.downloads }) : null),
             actions);
@@ -818,33 +917,33 @@
             const seasons = (data && data.seasons) || [];
             panel.replaceChildren(...(seasons.length
                 ? seasons.map((s) => seasonRow(r, s, data.storage, reload))
-                : [h('div', { class: 'sb-note' }, 'No seasons found.')]));
+                : [h('div', { class: 'sb-note' }, t('noSeasons'))]));
         };
         const reload = () => { hub.seasonCache.delete(r.tmdbId); reloadList(); };
         const cached = hub.seasonCache.get(r.tmdbId);
-        if (cached) render(cached); else panel.replaceChildren(h('div', { class: 'sb-note' }, 'Loading seasons…'));
+        if (cached) render(cached); else panel.replaceChildren(h('div', { class: 'sb-note' }, t('loadingSeasons')));
         call('SeerrBridge/Series/' + r.tmdbId + '/Seasons')
             .then((data) => { hub.seasonCache.set(r.tmdbId, data); if (panel.isConnected) render(data); })
-            .catch((e) => { if (panel.isConnected && !cached) panel.replaceChildren(h('div', { class: 'sb-note' }, 'Seerr: ' + e.message)); });
+            .catch((e) => { if (panel.isConnected && !cached) panel.replaceChildren(h('div', { class: 'sb-note' }, t('seerrError', { msg: e.message }))); });
     }
 
     function requestItem(r, onChange) {
-        const [label, ic] = requestState(r);
+        const [label, ic, stateKey] = requestState(r);
         const what = r.mediaType === 'tv'
-            ? (r.seasons.length ? (r.seasons.length === 1 ? 'Season ' + r.seasons[0] : 'Seasons ' + r.seasons.join(', ')) : 'Series')
-            : 'Movie';
-        const meta = [what, hub.scope === 'all' && r.requestedBy ? 'requested by ' + r.requestedBy : null, fmtAgo(r.createdAt)].filter(Boolean).join(' · ');
+            ? (r.seasons.length ? (r.seasons.length === 1 ? t('seasonN', { n: r.seasons[0] }) : t('seasonsN', { list: r.seasons.join(', ') })) : t('series'))
+            : t('movie');
+        const meta = [what, hub.scope === 'all' && r.requestedBy ? t('requestedBy', { name: r.requestedBy }) : null, fmtAgo(r.createdAt)].filter(Boolean).join(' · ');
 
         const actions = h('div', { class: 'listViewUserDataButtons sb-req-actions' });
         if (r.jellyfinId && (r.mediaStatus === S.AVAILABLE || r.mediaStatus === S.PARTIAL)) {
-            actions.append(h('button', { type: 'button', class: 'paper-icon-button-light', title: 'Open in library', onclick: () => goToItem(r.jellyfinId) }, icon('play_arrow')));
+            actions.append(h('button', { type: 'button', class: 'paper-icon-button-light', title: t('openInLibrary'), onclick: () => goToItem(r.jellyfinId) }, icon('play_arrow')));
         }
         let seasonsPanel = null;
         if (r.mediaType === 'tv') {
             const open = hub.expanded.has(r.requestId);
             seasonsPanel = h('div', { class: 'sb-seasons' + (open ? '' : ' hide') });
             const toggle = h('button', {
-                type: 'button', class: 'paper-icon-button-light sb-seasons-toggle', title: 'Seasons', 'aria-expanded': open ? 'true' : 'false',
+                type: 'button', class: 'paper-icon-button-light sb-seasons-toggle', title: t('seasons'), 'aria-expanded': open ? 'true' : 'false',
                 onclick: () => {
                     const nowOpen = !hub.expanded.has(r.requestId);
                     if (nowOpen) hub.expanded.add(r.requestId); else hub.expanded.delete(r.requestId);
@@ -859,12 +958,12 @@
         }
         if (r.canCancel) {
             actions.append(h('button', {
-                type: 'button', class: 'paper-icon-button-light', title: 'Cancel request',
+                type: 'button', class: 'paper-icon-button-light', title: t('cancelRequest'),
                 onclick: async (e) => {
                     const btn = e.currentTarget;
-                    if (!confirm('Cancel the request for “' + r.title + '”?')) return;
+                    if (!confirm(t('confirmCancel', { title: r.title }))) return;
                     btn.disabled = true;
-                    try { await call('SeerrBridge/Requests/' + r.requestId + '/Cancel', null, 'POST'); memo.clear(); toast('Request cancelled'); onChange(); }
+                    try { await call('SeerrBridge/Requests/' + r.requestId + '/Cancel', null, 'POST'); memo.clear(); toast(t('requestCancelled')); onChange(); }
                     catch (err) { btn.disabled = false; toast(err.message, 'err'); }
                 },
             }, icon('close')));
@@ -876,7 +975,7 @@
         });
         const item = h('div', {
             class: 'listItem listItem-border sb-req', 'data-sb': r.mediaType + ':' + r.tmdbId, 'data-sb-request': r.requestId,
-            'data-sb-state': label.toLowerCase().replace(/\s+/g, '-'),
+            'data-sb-state': stateKey,
         },
         image,
         h('div', { class: 'listItemBody' },
@@ -895,11 +994,11 @@
     function renderRequests(add) {
         const summary = h('div', { class: 'padded-left padded-right sb-req-summary secondary' });
         const scope = h('div', { class: 'padded-left padded-right sb-req-scope' });
-        const list = asItemsContainer(h('div', { class: 'itemsContainer vertical-list padded-left padded-right sb-req-list' }, h('div', { class: 'sb-note' }, 'Loading…')));
-        const more = h('button', { type: 'button', class: 'emby-button raised sb-more hide' }, h('span', null, 'Show more'));
+        const list = asItemsContainer(h('div', { class: 'itemsContainer vertical-list padded-left padded-right sb-req-list' }, h('div', { class: 'sb-note' }, t('loading'))));
+        const more = h('button', { type: 'button', class: 'emby-button raised sb-more hide' }, h('span', null, t('showMore')));
         const section = h('div', { class: 'verticalSection sb-section sb-requests' },
             h('div', { class: 'sectionTitleContainer padded-left padded-right sb-req-head' },
-                h('h2', { class: 'sectionTitle' }, 'Latest requests'),
+                h('h2', { class: 'sectionTitle' }, t('latestRequests')),
                 scope),
             summary, list, h('div', { class: 'padded-left padded-right' }, more));
         add(section);
@@ -916,25 +1015,26 @@
                         type: 'button', class: 'emby-button ' + (hub.scope === id ? 'raised button-submit' : 'button-flat'),
                         onclick: () => { hub.scope = id; hub.take = 20; load(); },
                     }, h('span', null, label));
-                    scope.replaceChildren(opt('mine', 'Mine'), opt('all', 'Everyone'));
+                    scope.replaceChildren(opt('mine', t('mine')), opt('all', t('everyone')));
                 }
                 const active = items.filter((r) => r.downloads.length);
                 const speed = active.reduce((a, r) => a + r.downloads.reduce((b, d) => b + (d.speedBps || 0), 0), 0);
-                const free = [data.storage && data.storage.movie && data.storage.movie.freeGb != null ? 'Movies disk: ' + data.storage.movie.freeGb + ' GB free' : null,
-                    data.storage && data.storage.tv && data.storage.tv.freeGb != null && data.storage.tv.freeGb !== data.storage.movie.freeGb ? 'Series disk: ' + data.storage.tv.freeGb + ' GB free' : null];
+                const st = data.storage || {};
+                const free = [st.movie && st.movie.freeGb != null ? t('moviesDisk', { gb: fmtBytes(st.movie.freeGb * 1e9) }) : null,
+                    st.tv && st.tv.freeGb != null && (!st.movie || st.tv.freeGb !== st.movie.freeGb) ? t('seriesDisk', { gb: fmtBytes(st.tv.freeGb * 1e9) }) : null];
                 summary.replaceChildren(h('span', null, [
-                    active.length ? active.length + ' downloading' + (speed ? ' at ' + fmtBytes(speed) + '/s' : '') : 'Nothing downloading right now',
+                    active.length ? t('downloadingCount', { count: active.length }) + (speed ? t('atSpeed', { speed: fmtSpeed(speed) }) : '') : t('nothingDownloading'),
                     ...free].filter(Boolean).join(' · ')));
                 if (!data.linked && hub.scope !== 'all') {
-                    list.replaceChildren(h('div', { class: 'sb-note' }, 'Your Jellyfin account is not linked to Seerr yet.'));
+                    list.replaceChildren(h('div', { class: 'sb-note' }, t('notLinked')));
                 } else if (!items.length) {
-                    list.replaceChildren(h('div', { class: 'sb-note' }, 'No requests yet — find something in Discover.'));
+                    list.replaceChildren(h('div', { class: 'sb-note' }, t('noRequests')));
                 } else {
                     list.replaceChildren(...items.map((r) => requestItem(r, load)));
                 }
                 more.classList.toggle('hide', !(data.total > items.length));
             } catch (e) {
-                list.replaceChildren(h('div', { class: 'sb-note' }, 'Seerr: ' + e.message));
+                list.replaceChildren(h('div', { class: 'sb-note' }, t('seerrError', { msg: e.message })));
             } finally {
                 busy = false;
             }
@@ -958,7 +1058,7 @@
     }
 
     function setHubTitle(tab) {
-        const title = tab === 'requests' ? 'Requests' : 'Discover';
+        const title = tab === 'requests' ? t('requests') : t('discover');
         const el = document.querySelector('.skinHeader .pageTitle');
         if (el && el.textContent !== title) el.textContent = title;
         if (document.title !== title) document.title = title;
@@ -994,8 +1094,8 @@
         btn.removeAttribute('aria-disabled');
         btn.removeAttribute('tabindex');
         btn.setAttribute('href', REQUESTS_HASH);
-        btn.setAttribute('aria-label', 'Requests');
-        btn.setAttribute('title', 'Requests & downloads');
+        btn.setAttribute('aria-label', t('requests'));
+        btn.setAttribute('title', t('requestsAndDownloads'));
         const svg = btn.querySelector('svg');
         if (svg) {
             svg.setAttribute('data-testid', 'FileDownloadIcon');
@@ -1009,7 +1109,7 @@
         if (!headerRight || headerRight.querySelector('.sb-headerButton')) return;
         const btn = h('button', {
             type: 'button', class: 'headerButton headerButtonRight paper-icon-button-light sb-headerButton',
-            title: 'Requests & downloads', 'aria-label': 'Requests',
+            title: t('requestsAndDownloads'), 'aria-label': t('requests'),
             onclick: () => { location.hash = REQUESTS_HASH; },
         }, icon('file_download'));
         const search = headerRight.querySelector('.headerSearchButton');
@@ -1022,6 +1122,16 @@
         ensureLegacyHeaderButton();
         // Strip target=_blank from our menu link so middle-click / keyboard also stay in the app.
         document.querySelectorAll('a[href^="#/seerr"][target]').forEach((a) => { a.removeAttribute('target'); a.removeAttribute('rel'); });
+        // config.json's menuLinks label is the same for everyone ("Discover"); show it in the user's language.
+        const label = t('discover');
+        if (label !== 'Discover') {
+            document.querySelectorAll('a[href="#/seerr"]').forEach((a) => {
+                const walker = document.createTreeWalker(a, NodeFilter.SHOW_TEXT);
+                for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+                    if (n.nodeValue.trim() === 'Discover') n.nodeValue = n.nodeValue.replace('Discover', label);
+                }
+            });
+        }
     }
 
     // ------------------------------------------------------------------ boot
