@@ -7,7 +7,7 @@
     'use strict';
 
     if (window.__seerrBridge) return;
-    window.__seerrBridge = { version: '1.1.0' };
+    window.__seerrBridge = { version: '1.1.1' };
 
     const S = { UNKNOWN: 1, PENDING: 2, PROCESSING: 3, PARTIAL: 4, AVAILABLE: 5, BLOCKED: 6, DELETED: 7 };
     const TICK_MS = 500;
@@ -24,7 +24,8 @@
     // Only layout glue lives here. Colours, fonts, card shapes, hover overlays, indicators and
     // buttons come from Jellyfin's own classes, so the active theme / skin styles them like native rows.
     const CSS = `
-.sb-section .emby-scroller:not(.scrollX) { overflow-x: auto; overflow-y: hidden; }
+.sb-section .sb-fallback { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -ms-overflow-style: none; }
+.sb-section .sb-fallback::-webkit-scrollbar { display: none; }
 .sb-section .scrollSlider { display: flex; flex-wrap: nowrap; }
 .sb-section .sb-placeholder .cardImageContainer { opacity: .35; }
 .sb-card { cursor: pointer; }
@@ -239,7 +240,7 @@
 
     function card(m, opts) {
         opts = opts || {};
-        const sub = [m.year, m.mediaType === 'tv' ? 'Series' : 'Movie'].filter(Boolean).join(' · ');
+        const sub = m.year || '\u00a0';
         const node = h('div', { class: 'card overflowPortraitCard card-hoverable card-withuserdata sb-card', 'data-sb': key(m), title: m.title },
             h('div', { class: 'cardBox cardBox-bottompadded' },
                 h('div', { class: 'cardScalable' },
@@ -276,11 +277,16 @@
         // innerHTML so jellyfin-web upgrades <div is="emby-scroller"> (scroll buttons, focus handling) like its own rows.
         section.innerHTML =
             '<div class="sectionTitleContainer sectionTitleContainer-cards padded-left"><h2 class="sectionTitle sectionTitle-cards"></h2></div>' +
-            '<div is="emby-scroller" class="padded-top-focusscale padded-bottom-focusscale emby-scroller" data-centerfocus="true">' +
+            '<div is="emby-scroller" class="padded-top-focusscale padded-bottom-focusscale" data-centerfocus="true">' +
             '<div class="itemsContainer scrollSlider focuscontainer-x"></div></div>';
         section.querySelector('.sectionTitle').textContent = title;
         const list = section.querySelector('.scrollSlider');
+        const scroller = section.querySelector('[is="emby-scroller"]');
         list.append(...placeholders(8));
+        // jellyfin-web normally takes over the scroller (arrow buttons, hidden scrollbar). If it hasn't
+        // once the row is on screen, fall back to plain horizontal scrolling with a hidden scrollbar.
+        setTimeout(() => { if (!scroller.scroller) scroller.classList.add('emby-scroller', 'sb-fallback'); }, 1500);
+        const relayout = () => { try { if (scroller.scroller) scroller.scroller.reload(); } catch (e) { /* ignore */ } };
 
         const note = (text) => list.replaceChildren(h('div', { class: 'sb-note' }, text));
         Promise.all([loader(), refreshStorage()])
@@ -292,6 +298,7 @@
                     return;
                 }
                 list.replaceChildren(...items.slice(0, opts.limit || 30).map((m) => card(m)));
+                relayout();
             })
             .catch((e) => { if (opts.quiet) section.remove(); else note('Seerr: ' + e.message); });
         return section;
