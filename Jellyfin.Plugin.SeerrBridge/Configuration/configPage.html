@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Seerr Bridge</title>
+</head>
+<body>
+<div id="SeerrBridgeConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-select,emby-checkbox">
+    <div data-role="content">
+        <div class="content-primary">
+            <form id="SeerrBridgeConfigForm">
+                <div class="verticalSection">
+                    <h2 class="sectionTitle">Seerr Bridge</h2>
+                    <p class="fieldDescription">Search, discover and request media from Seerr without leaving Jellyfin. Requests are made as the user's own Seerr account, so Seerr's permissions, quotas and approvals still apply.</p>
+                </div>
+
+                <h3 class="sectionTitle">Connection</h3>
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="SeerrUrl">Seerr URL (from the Jellyfin server)</label>
+                    <input is="emby-input" type="url" id="SeerrUrl" placeholder="http://seerr:5055" required />
+                    <div class="fieldDescription">The address the Jellyfin <b>server</b> uses to reach Seerr, e.g. a Docker service name or LAN IP.</div>
+                </div>
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="ApiKey">Seerr API key</label>
+                    <input is="emby-input" type="password" id="ApiKey" autocomplete="off" required />
+                    <div class="fieldDescription">Seerr → Settings → General → API Key. Stored on the server only; never sent to browsers.</div>
+                </div>
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="PublicSeerrUrl">Public Seerr URL (optional)</label>
+                    <input is="emby-input" type="url" id="PublicSeerrUrl" placeholder="https://requests.example.com" />
+                    <div class="fieldDescription">Used for "Open in Seerr" links in users' browsers. Leave empty to hide them.</div>
+                </div>
+                <div style="margin: 1em 0 2em;">
+                    <button is="emby-button" type="button" id="SeerrTest" class="raised button-alt block"><span>Save &amp; test connection</span></button>
+                    <div id="SeerrTestResult" class="fieldDescription" style="margin-top: .8em; white-space: pre-line;"></div>
+                </div>
+
+                <h3 class="sectionTitle">Quality (1080p)</h3>
+                <div class="selectContainer">
+                    <label class="selectLabel" for="MovieProfileId">Radarr quality profile</label>
+                    <select is="emby-select" id="MovieProfileId"><option value="0">Auto-detect</option></select>
+                </div>
+                <div class="selectContainer">
+                    <label class="selectLabel" for="TvProfileId">Sonarr quality profile</label>
+                    <select is="emby-select" id="TvProfileId"><option value="0">Auto-detect</option></select>
+                </div>
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="QualityKeyword">Auto-detect keyword</label>
+                    <input is="emby-input" type="text" id="QualityKeyword" />
+                    <div class="fieldDescription">With "Auto-detect", the first profile whose name contains this text is used (e.g. "HD-1080p").</div>
+                </div>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label class="emby-checkbox-label">
+                        <input is="emby-checkbox" type="checkbox" id="SendProfileOverride" />
+                        <span>Send quality profile with each request</span>
+                    </label>
+                    <div class="fieldDescription checkboxFieldDescription">Seerr only applies it for users with the <b>Advanced Requests</b> permission. Alternatively, make your 1080p profile the default for the Radarr/Sonarr servers in Seerr.</div>
+                </div>
+
+                <h3 class="sectionTitle">Storage guard</h3>
+                <p class="fieldDescription">The download button is disabled when the target root folder doesn't have room. Free space is read from Radarr/Sonarr through Seerr.</p>
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="ReserveFreeSpaceGb">Always keep free (GB)</label>
+                    <input is="emby-input" type="number" id="ReserveFreeSpaceGb" min="0" step="1" />
+                </div>
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="MovieSizeGb">Estimated 1080p movie size (GB)</label>
+                    <input is="emby-input" type="number" id="MovieSizeGb" min="0" step="0.5" />
+                </div>
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="EpisodeSizeGb">Estimated 1080p episode size (GB)</label>
+                    <input is="emby-input" type="number" id="EpisodeSizeGb" min="0" step="0.1" />
+                </div>
+
+                <h3 class="sectionTitle">Interface</h3>
+                <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="EnableHomeRows" /><span>Discover rows on the home screen (trending, popular, coming soon)</span></label></div>
+                <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="EnablePersonalRecommendations" /><span>"Recommended for you" row based on each user's watch history</span></label></div>
+                <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="EnableSearch" /><span>Seerr results in Jellyfin search</span></label></div>
+                <div class="checkboxContainer"><label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="EnableDetailRecommendations" /><span>"More like this" on movie/series pages</span></label></div>
+
+                <h3 class="sectionTitle">Advanced</h3>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="AllowUnmappedUsers" /><span>Let users without a Seerr account request</span></label>
+                    <div class="fieldDescription checkboxFieldDescription">Their requests are made as the API key owner (usually the Seerr admin, so they're auto-approved).</div>
+                </div>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" id="InjectClientScript" /><span>Inject the interface into jellyfin-web automatically</span></label>
+                    <div class="fieldDescription checkboxFieldDescription">Uses the File Transformation plugin if it's installed, otherwise edits index.html. Restart Jellyfin after changing this.</div>
+                </div>
+
+                <div>
+                    <button is="emby-button" type="submit" class="raised button-submit block emby-button"><span>Save</span></button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script type="text/javascript">
+        (function () {
+            var pluginId = 'd653f26f-b4fc-4335-8a95-44b0c07a457e';
+            var page = document.querySelector('#SeerrBridgeConfigPage');
+            var text = ['SeerrUrl', 'ApiKey', 'PublicSeerrUrl', 'QualityKeyword'];
+            var nums = ['ReserveFreeSpaceGb', 'MovieSizeGb', 'EpisodeSizeGb'];
+            var selects = ['MovieProfileId', 'TvProfileId'];
+            var bools = ['SendProfileOverride', 'EnableHomeRows', 'EnablePersonalRecommendations', 'EnableSearch', 'EnableDetailRecommendations', 'AllowUnmappedUsers', 'InjectClientScript'];
+
+            function $(id) { return page.querySelector('#' + id); }
+
+            function ensureOption(select, value, label) {
+                if (![].some.call(select.options, function (o) { return o.value === String(value); })) {
+                    select.add(new Option(label || ('Profile #' + value), value));
+                }
+            }
+
+            function load() {
+                Dashboard.showLoadingMsg();
+                return ApiClient.getPluginConfiguration(pluginId).then(function (c) {
+                    text.forEach(function (k) { $(k).value = c[k] || ''; });
+                    nums.forEach(function (k) { $(k).value = c[k]; });
+                    selects.forEach(function (k) { ensureOption($(k), c[k]); $(k).value = String(c[k] || 0); });
+                    bools.forEach(function (k) { $(k).checked = !!c[k]; });
+                    Dashboard.hideLoadingMsg();
+                    return c;
+                });
+            }
+
+            function save() {
+                return ApiClient.getPluginConfiguration(pluginId).then(function (c) {
+                    text.forEach(function (k) { c[k] = $(k).value.trim(); });
+                    nums.forEach(function (k) { c[k] = parseFloat($(k).value) || 0; });
+                    selects.forEach(function (k) { c[k] = parseInt($(k).value, 10) || 0; });
+                    bools.forEach(function (k) { c[k] = $(k).checked; });
+                    return ApiClient.updatePluginConfiguration(pluginId, c);
+                });
+            }
+
+            function fillProfiles(select, target) {
+                var current = select.value;
+                select.innerHTML = '';
+                select.add(new Option('Auto-detect' + (target && target.profileName ? ' (currently: ' + target.profileName + ')' : ''), '0'));
+                ((target && target.profiles) || []).forEach(function (p) { select.add(new Option(p.name, String(p.id))); });
+                ensureOption(select, current);
+                select.value = current;
+            }
+
+            function describe(name, t) {
+                if (!t) return '✗ ' + name + ': no non-4K server configured in Seerr';
+                return '✓ ' + name + ' "' + t.server + '" → ' + (t.profileName || 'default profile') + ', ' +
+                    (t.rootFolder || '?') + (t.freeGb != null ? ' (' + t.freeGb + ' GB free)' : '');
+            }
+
+            function test() {
+                var out = $('SeerrTestResult');
+                out.textContent = 'Testing…';
+                save().then(function () {
+                    return ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('SeerrBridge/Admin/Test'), dataType: 'json' });
+                }).then(function (r) {
+                    fillProfiles($('MovieProfileId'), r.radarr);
+                    fillProfiles($('TvProfileId'), r.sonarr);
+                    out.textContent = [
+                        '✓ Connected to Seerr ' + (r.version || ''),
+                        describe('Radarr', r.radarr),
+                        describe('Sonarr', r.sonarr),
+                        r.linkedUsers + ' Seerr user(s) linked to Jellyfin accounts' + (r.adminLinked ? '' : ' — your account is not linked')
+                    ].join('\n');
+                }).catch(function (e) {
+                    var done = function (msg) { out.textContent = '✗ ' + msg; };
+                    if (e && typeof e.json === 'function') {
+                        e.json().then(function (b) { done((b && (b.message || b.Message)) || e.statusText); }, function () { done(e.statusText || 'Failed'); });
+                    } else {
+                        done((e && e.message) || 'Failed');
+                    }
+                });
+            }
+
+            page.addEventListener('pageshow', function () {
+                load().then(function (c) { if (c.SeerrUrl && c.ApiKey) test(); });
+            });
+
+            $('SeerrTest').addEventListener('click', test);
+
+            page.querySelector('#SeerrBridgeConfigForm').addEventListener('submit', function (e) {
+                e.preventDefault();
+                Dashboard.showLoadingMsg();
+                save().then(Dashboard.processPluginConfigurationUpdateResult);
+                return false;
+            });
+        })();
+    </script>
+</div>
+</body>
+</html>

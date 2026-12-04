@@ -1,0 +1,11 @@
+[
+  {
+    "guid": "d653f26f-b4fc-4335-8a95-44b0c07a457e",
+    "name": "Seerr Bridge",
+    "overview": "Search, discover and request media from Seerr inside Jellyfin",
+    "description": "Adds Seerr-powered discovery rows, personal recommendations, search results and \"more like this\" to the Jellyfin web UI, with one-click 1080p requests guarded by a free-space check.",
+    "owner": "PandowLIVE",
+    "category": "General",
+    "versions": []
+  }
+]

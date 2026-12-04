@@ -1,0 +1,353 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using Jellyfin.Plugin.SeerrBridge.Configuration;
+using MediaBrowser.Common.Net;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.SeerrBridge.Services;
+
+/// <summary>Error returned by Seerr (or raised while talking to it).</summary>
+public sealed class SeerrException : Exception
+{
+    public SeerrException(int statusCode, string message)
+        : base(message)
+    {
+        StatusCode = statusCode;
+    }
+
+    public int StatusCode { get; }
+}
+
+/// <summary>Radarr/Sonarr target resolved through Seerr: server, 1080p profile, root folder and its free space.</summary>
+public sealed record ArrTarget(
+    int ServerId,
+    string ServerName,
+    int ProfileId,
+    string? ProfileName,
+    string? RootFolder,
+    long? FreeBytes,
+    IReadOnlyList<ArrProfile> Profiles);
+
+public sealed record ArrProfile(int Id, string Name);
+
+/// <summary>
+/// Thin, cached client for the Seerr v1 API. All calls use the admin API key held server-side;
+/// requests are attributed to the right Seerr user through the X-Api-User header.
+/// </summary>
+public sealed class SeerrClient
+{
+    private static readonly TimeSpan UserMapTtl = TimeSpan.FromMinutes(10);
+
+    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly ILogger<SeerrClient> _logger;
+    private readonly ConcurrentDictionary<string, (DateTime Expires, JsonNode? Value)> _cache = new();
+    private readonly SemaphoreSlim _userLock = new(1, 1);
+    private Dictionary<string, int> _userMap = new();
+    private DateTime _userMapExpires = DateTime.MinValue;
+
+    public SeerrClient(IHttpClientFactory httpClientFactory, ILogger<SeerrClient> logger)
+    {
+        _httpClientFactory = httpClientFactory;
+        _logger = logger;
+    }
+
+    private static PluginConfiguration Config => Plugin.Instance?.Configuration ?? new PluginConfiguration();
+
+    public static bool IsConfigured =>
+        !string.IsNullOrWhiteSpace(Config.SeerrUrl) && !string.IsNullOrWhiteSpace(Config.ApiKey);
+
+    public void ClearCache() => _cache.Clear();
+
+    public async Task<JsonNode?> GetAsync(string path, TimeSpan? cacheFor, CancellationToken ct)
+    {
+        if (cacheFor.HasValue && _cache.TryGetValue(path, out var hit) && hit.Expires > DateTime.UtcNow)
+        {
+            return hit.Value;
+        }
+
+        using var req = Build(HttpMethod.Get, path, null);
+        var value = await SendAsync(req, ct).ConfigureAwait(false);
+        if (cacheFor.HasValue)
+        {
+            _cache[path] = (DateTime.UtcNow + cacheFor.Value, value);
+        }
+
+        return value;
+    }
+
+    public async Task<JsonNode?> PostAsync(string path, JsonNode body, int? asSeerrUser, CancellationToken ct)
+    {
+        using var req = Build(HttpMethod.Post, path, asSeerrUser);
+        req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        return await SendAsync(req, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Finds the Seerr user linked to a Jellyfin user (by Jellyfin user id, then by username).</summary>
+    public async Task<int?> ResolveSeerrUserAsync(Guid jellyfinUserId, string? jellyfinUsername, CancellationToken ct)
+    {
+        await _userLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_userMapExpires < DateTime.UtcNow)
+            {
+                _userMap = await LoadUserMapAsync(ct).ConfigureAwait(false);
+                _userMapExpires = DateTime.UtcNow + UserMapTtl;
+            }
+        }
+        finally
+        {
+            _userLock.Release();
+        }
+
+        if (_userMap.TryGetValue("jf:" + jellyfinUserId.ToString("N"), out var id))
+        {
+            return id;
+        }
+
+        if (!string.IsNullOrEmpty(jellyfinUsername)
+            && _userMap.TryGetValue("name:" + jellyfinUsername.ToLowerInvariant(), out id))
+        {
+            return id;
+        }
+
+        return null;
+    }
+
+    public int MappedUserCount => _userMap.Count(kv => kv.Key.StartsWith("jf:", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Resolves the default non-4K Radarr ("radarr") or Sonarr ("sonarr") server configured in Seerr,
+    /// the 1080p quality profile to use and the free space of its root folder.
+    /// </summary>
+    public async Task<ArrTarget?> GetArrTargetAsync(string kind, CancellationToken ct)
+    {
+        var servers = await GetAsync($"service/{kind}", TimeSpan.FromMinutes(5), ct).ConfigureAwait(false) as JsonArray;
+        if (servers is null || servers.Count == 0)
+        {
+            return null;
+        }
+
+        var candidates = servers.OfType<JsonObject>().Where(s => !Bool(s["is4k"])).ToList();
+        var server = candidates.FirstOrDefault(s => Bool(s["isDefault"])) ?? candidates.FirstOrDefault();
+        if (server is null)
+        {
+            return null;
+        }
+
+        var serverId = Int(server["id"]) ?? 0;
+        var details = await GetAsync($"service/{kind}/{serverId}", TimeSpan.FromSeconds(60), ct).ConfigureAwait(false);
+
+        var profiles = (details?["profiles"] as JsonArray ?? new JsonArray())
+            .OfType<JsonObject>()
+            .Select(p => new ArrProfile(Int(p["id"]) ?? 0, Str(p["name"]) ?? "?"))
+            .ToList();
+
+        var configured = kind == "radarr" ? Config.MovieProfileId : Config.TvProfileId;
+        ArrProfile? profile = configured > 0 ? profiles.FirstOrDefault(p => p.Id == configured) : null;
+        if (profile is null && !string.IsNullOrWhiteSpace(Config.QualityKeyword))
+        {
+            var kw = Config.QualityKeyword.Trim();
+            var matches = profiles.Where(p => p.Name.Contains(kw, StringComparison.OrdinalIgnoreCase)).ToList();
+            // Prefer the most specific match, e.g. "HD-1080p" over "HD - 720p/1080p".
+            profile = matches.OrderBy(p => p.Name.Length).FirstOrDefault();
+        }
+
+        var activeProfileId = Int(server["activeProfileId"]) ?? 0;
+        profile ??= profiles.FirstOrDefault(p => p.Id == activeProfileId);
+
+        var rootFolder = Str(server["activeDirectory"]);
+        long? freeBytes = null;
+        var roots = (details?["rootFolders"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().ToList();
+        var root = roots.FirstOrDefault(r => string.Equals(Str(r["path"])?.TrimEnd('/'), rootFolder?.TrimEnd('/'), StringComparison.Ordinal))
+                   ?? roots.FirstOrDefault();
+        if (root is not null)
+        {
+            rootFolder ??= Str(root["path"]);
+            freeBytes = Long(root["freeSpace"]);
+        }
+
+        return new ArrTarget(
+            serverId,
+            Str(server["name"]) ?? kind,
+            profile?.Id ?? activeProfileId,
+            profile?.Name,
+            rootFolder,
+            freeBytes,
+            profiles);
+    }
+
+    private static HttpRequestMessage Build(HttpMethod method, string path, int? asSeerrUser)
+    {
+        if (!IsConfigured)
+        {
+            throw new SeerrException(503, "Seerr Bridge is not configured yet (Dashboard → Plugins → Seerr Bridge).");
+        }
+
+        var url = Config.SeerrUrl.Trim().TrimEnd('/') + "/api/v1/" + path.TrimStart('/');
+        var req = new HttpRequestMessage(method, url);
+        req.Headers.TryAddWithoutValidation("X-Api-Key", Config.ApiKey.Trim());
+        req.Headers.TryAddWithoutValidation("Accept", "application/json");
+        if (asSeerrUser.HasValue)
+        {
+            req.Headers.TryAddWithoutValidation("X-Api-User", asSeerrUser.Value.ToString(CultureInfo.InvariantCulture));
+        }
+
+        return req;
+    }
+
+    private async Task<JsonNode?> SendAsync(HttpRequestMessage req, CancellationToken ct)
+    {
+        var client = _httpClientFactory.CreateClient(NamedClient.Default);
+        client.Timeout = TimeSpan.FromSeconds(20);
+        HttpResponseMessage res;
+        try
+        {
+            res = await client.SendAsync(req, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Seerr unreachable at {Url}", req.RequestUri);
+            throw new SeerrException(502, "Seerr is unreachable: " + ex.Message);
+        }
+
+        using (res)
+        {
+            var text = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            JsonNode? body = null;
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                try
+                {
+                    body = JsonNode.Parse(text);
+                }
+                catch (JsonException)
+                {
+                    // Non-JSON body (e.g. a reverse proxy error page).
+                }
+            }
+
+            if (!res.IsSuccessStatusCode)
+            {
+                var message = Str(body?["message"]) ?? $"Seerr returned {(int)res.StatusCode} {res.ReasonPhrase}";
+                _logger.LogDebug("Seerr {Method} {Url} failed: {Status} {Message}", req.Method, req.RequestUri, (int)res.StatusCode, message);
+                var status = res.StatusCode == HttpStatusCode.Unauthorized ? 502 : (int)res.StatusCode;
+                if (res.StatusCode == HttpStatusCode.Unauthorized)
+                {
+                    message = "Seerr rejected the API key. Check the plugin settings.";
+                }
+
+                throw new SeerrException(status, message);
+            }
+
+            return body;
+        }
+    }
+
+    private async Task<Dictionary<string, int>> LoadUserMapAsync(CancellationToken ct)
+    {
+        var map = new Dictionary<string, int>(StringComparer.Ordinal);
+        var skip = 0;
+        const int Take = 250;
+        while (true)
+        {
+            var page = await GetAsync($"user?take={Take}&skip={skip}", null, ct).ConfigureAwait(false);
+            var results = page?["results"] as JsonArray;
+            if (results is null || results.Count == 0)
+            {
+                break;
+            }
+
+            foreach (var u in results.OfType<JsonObject>())
+            {
+                var id = Int(u["id"]);
+                if (id is null)
+                {
+                    continue;
+                }
+
+                var jfId = Str(u["jellyfinUserId"]);
+                if (!string.IsNullOrEmpty(jfId) && Guid.TryParse(jfId, out var g))
+                {
+                    map["jf:" + g.ToString("N")] = id.Value;
+                }
+
+                foreach (var nameField in new[] { "jellyfinUsername", "username" })
+                {
+                    var name = Str(u[nameField]);
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        map.TryAdd("name:" + name.ToLowerInvariant(), id.Value);
+                    }
+                }
+            }
+
+            if (results.Count < Take)
+            {
+                break;
+            }
+
+            skip += Take;
+        }
+
+        return map;
+    }
+
+    internal static string? Str(JsonNode? n) =>
+        n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    internal static int? Int(JsonNode? n)
+    {
+        if (n is not JsonValue v)
+        {
+            return null;
+        }
+
+        if (v.TryGetValue<int>(out var i))
+        {
+            return i;
+        }
+
+        if (v.TryGetValue<long>(out var l))
+        {
+            return (int)l;
+        }
+
+        if (v.TryGetValue<double>(out var d))
+        {
+            return (int)d;
+        }
+
+        return v.TryGetValue<string>(out var s) && int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out i) ? i : null;
+    }
+
+    internal static long? Long(JsonNode? n)
+    {
+        if (n is not JsonValue v)
+        {
+            return null;
+        }
+
+        if (v.TryGetValue<long>(out var l))
+        {
+            return l;
+        }
+
+        return v.TryGetValue<double>(out var d) ? (long)d : null;
+    }
+
+    internal static double? Dbl(JsonNode? n) =>
+        n is JsonValue v && v.TryGetValue<double>(out var d) ? d : null;
+
+    internal static bool Bool(JsonNode? n) =>
+        n is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+}

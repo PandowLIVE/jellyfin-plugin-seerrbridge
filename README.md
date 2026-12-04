@@ -1,0 +1,74 @@
+# Seerr Bridge for Jellyfin
+
+Brings Seerr (Jellyseerr / Overseerr) into the Jellyfin web UI:
+
+| Where | What you get |
+|---|---|
+| **Home** | *Recommended for you* (from what you watch or favourite), *Trending*, *Popular movies*, *Popular series* and *Coming soon* rows. Titles you already have are hidden. |
+| **Search** | A "Not in your library? Request it" row under Jellyfin's own results. |
+| **Movie/series page** | A *More like "…"* row. |
+| **Any card** | A **⬇ Download 1080p** button, status badges (Requested / Downloading / In library), and a details popup. Titles already in the library open the Jellyfin item. |
+
+When the Radarr/Sonarr root folder doesn't have room for the title plus your reserve, the button shows **Storage full** and is disabled. The server checks again on every request.
+
+## How it works
+
+```
+jellyfin-web ──(Jellyfin auth)──► /SeerrBridge/* (this plugin) ──(API key, X-Api-User)──► Seerr ──► Radarr / Sonarr
+```
+
+* The Seerr API key stays on the Jellyfin server.
+* Each request is sent as **the user's own Seerr account**. The plugin matches users by Jellyfin user ID, then by username, so Seerr's permissions, quotas, approval rules and notifications all still apply.
+* **1080p:** the request includes the Radarr/Sonarr quality profile you pick in settings. With *Auto-detect*, it uses the first profile whose name contains "1080". Seerr only uses this profile for users who have the **Advanced Requests** permission. If your users don't have it, set your 1080p profile as the default on the Radarr/Sonarr servers in Seerr instead.
+* **Storage:** free space comes from Radarr/Sonarr's root folder through Seerr. Space needed = estimated size (one movie, or the episode count of the missing seasons × the per-episode size) + the reserve you set.
+* **TV:** the request covers every season, except specials, that isn't already available or requested.
+
+## Requirements
+
+* Jellyfin **10.11.x**. For 10.10, change the target to `net8.0` and the package versions to `10.10.*`.
+* Seerr, or Jellyseerr, with Jellyfin users imported (Seerr → Users → Import Jellyfin Users), or users who have signed in to Seerr once.
+* Recommended: the [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) plugin. With it, the UI script is added in memory, which survives Jellyfin updates and works when the web folder is read-only (Docker). Without it, the plugin edits `jellyfin-web/index.html` directly.
+
+## Install (from the Jellyfin dashboard)
+
+1. **Dashboard → Plugins → Repositories (⚙) → +** and add:
+   - Name: `Seerr Bridge`
+   - URL: `https://raw.githubusercontent.com/PandowLIVE/jellyfin-plugin-seerrbridge/main/manifest.json`
+2. **Dashboard → Plugins → Catalog** → *Seerr Bridge* → **Install**, then restart Jellyfin.
+3. **Dashboard → Plugins → Seerr Bridge**: enter the Seerr URL (as the Jellyfin *server* reaches it) and API key → **Save & test connection**, pick the 1080p profiles, save.
+4. Hard-refresh the web client (Ctrl/Cmd+Shift+R).
+
+Updates show up in the dashboard automatically when a new version is released.
+
+If the logs say index.html can't be written: install File Transformation, or add `<script src="../SeerrBridge/client.js"></script>` with the JavaScript Injector plugin.
+
+## Releasing a new version
+
+```sh
+git tag v1.0.1 && git push origin v1.0.1
+```
+
+The `release` workflow builds the plugin, attaches `seerr-bridge_1.0.1.0.zip` to a GitHub release, and adds the version (with its MD5 checksum) to `manifest.json`.
+
+## Build locally
+
+```sh
+dotnet publish Jellyfin.Plugin.SeerrBridge/Jellyfin.Plugin.SeerrBridge.csproj -c Release -o dist
+# copy dist/Jellyfin.Plugin.SeerrBridge.dll to <jellyfin config>/plugins/SeerrBridge_1.0.0.0/ and restart
+```
+
+## API (all need a Jellyfin login)
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /SeerrBridge/client.js` | Web UI script (anonymous) |
+| `GET /SeerrBridge/Config` | Feature flags |
+| `GET /SeerrBridge/Search?query=` | Seerr search |
+| `GET /SeerrBridge/Discover/{trending\|movies\|tv\|upcoming}` | Discover rows |
+| `GET /SeerrBridge/Recommendations/{movie\|tv}/{tmdbId}` | More like this |
+| `GET /SeerrBridge/ForYou?movies=&tv=` | Personal recommendations |
+| `GET /SeerrBridge/Storage` | Free-space status |
+| `POST /SeerrBridge/Request?mediaType=&tmdbId=` | Request in 1080p as the current user |
+| `GET /SeerrBridge/Admin/Test` | Connection test (admins only) |
+
+The web UI works in browsers and the Jellyfin desktop and mobile apps that use jellyfin-web. Native clients such as Android TV, Swiftfin and Infuse don't load web plugins.
