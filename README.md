@@ -21,7 +21,7 @@ jellyfin-web ──(Jellyfin auth)──► /SeerrBridge/* (this plugin) ──(
 * Each request is sent as **the user's own Seerr account**. The plugin matches users by Jellyfin user ID, then by username, so Seerr's permissions, quotas, approval rules and notifications all still apply.
 * **1080p:** the request includes the Radarr/Sonarr quality profile you pick in settings. With *Auto-detect*, it uses the first profile whose name contains "1080". Seerr only uses this profile for users who have the **Advanced Requests** permission. If your users don't have it, set your 1080p profile as the default on the Radarr/Sonarr servers in Seerr instead.
 * **Storage:** free space comes from Radarr/Sonarr's root folder through Seerr. Space needed = estimated size (one movie, or the episode count of the missing seasons × the per-episode size) + the reserve you set.
-* **TV:** the request covers every season, except specials, that isn't already available or requested.
+* **TV:** by default only **one season at a time** is requested: season 1 for a new series, then the next missing season once you have it. Turn off *Series: download only one season at a time* in the settings to request every missing season (except specials) at once.
 
 ## Requirements
 

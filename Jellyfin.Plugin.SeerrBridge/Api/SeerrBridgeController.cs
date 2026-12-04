@@ -84,6 +84,7 @@ public class SeerrBridgeController : ControllerBase
             search = c.EnableSearch,
             details = c.EnableDetailRecommendations,
             publicUrl = string.IsNullOrWhiteSpace(c.PublicSeerrUrl) ? null : c.PublicSeerrUrl.TrimEnd('/'),
+            tvFirstSeasonOnly = c.TvFirstSeasonOnly,
         });
     }
 
@@ -250,10 +251,11 @@ public class SeerrBridgeController : ControllerBase
             };
 
             double requiredGb;
+            string what = "Movie";
             if (type == "tv")
             {
                 var show = await _seerr.GetAsync($"tv/{tmdbId}", null, ct).ConfigureAwait(false);
-                var (seasons, episodes) = MissingSeasons(show);
+                var (seasons, episodes) = MissingSeasons(show, Config.TvFirstSeasonOnly);
                 if (seasons.Count == 0)
                 {
                     return StatusCode(StatusCodes.Status409Conflict, new { message = "Every season is already available or requested." });
@@ -261,6 +263,9 @@ public class SeerrBridgeController : ControllerBase
 
                 body["seasons"] = new JsonArray(seasons.Select(s => (JsonNode)s).ToArray());
                 requiredGb = Math.Max(1, episodes) * Config.EpisodeSizeGb;
+                what = seasons.Count == 1
+                    ? $"Season {seasons[0]}"
+                    : $"Seasons {string.Join(", ", seasons)}";
             }
             else
             {
@@ -303,8 +308,8 @@ public class SeerrBridgeController : ControllerBase
                 mediaStatus,
                 profile = target.ProfileName,
                 message = requestStatus == 2
-                    ? $"Requested in {target.ProfileName ?? "1080p"} — download starting."
-                    : "Request sent — waiting for approval.",
+                    ? $"{what} requested in {target.ProfileName ?? "1080p"} — download starting."
+                    : $"{what} requested — waiting for approval.",
             });
         });
     }
@@ -396,8 +401,11 @@ public class SeerrBridgeController : ControllerBase
         return results;
     }
 
-    /// <summary>Seasons (excluding specials) not yet requested/available, and their episode count.</summary>
-    private static (List<int> Seasons, int Episodes) MissingSeasons(JsonNode? show)
+    /// <summary>
+    /// Seasons (excluding specials) not yet requested/available, lowest first, and their episode count.
+    /// With <paramref name="firstOnly"/>, only the first missing season (season 1 for a new show, the next one otherwise).
+    /// </summary>
+    private static (List<int> Seasons, int Episodes) MissingSeasons(JsonNode? show, bool firstOnly)
     {
         var taken = new HashSet<int>();
         if (show?["mediaInfo"]?["seasons"] is JsonArray known)
@@ -416,7 +424,7 @@ public class SeerrBridgeController : ControllerBase
         var episodes = 0;
         if (show?["seasons"] is JsonArray all)
         {
-            foreach (var s in all.OfType<JsonObject>())
+            foreach (var s in all.OfType<JsonObject>().OrderBy(s => SeerrClient.Int(s["seasonNumber"]) ?? 0))
             {
                 var n = SeerrClient.Int(s["seasonNumber"]) ?? 0;
                 if (n <= 0 || taken.Contains(n))
@@ -426,6 +434,10 @@ public class SeerrBridgeController : ControllerBase
 
                 seasons.Add(n);
                 episodes += SeerrClient.Int(s["episodeCount"]) ?? 10;
+                if (firstOnly)
+                {
+                    break;
+                }
             }
         }
 

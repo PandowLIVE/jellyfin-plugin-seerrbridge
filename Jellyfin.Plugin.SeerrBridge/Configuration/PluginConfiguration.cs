@@ -38,6 +38,10 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Gets or sets the estimated size (GB) of a 1080p TV episode.</summary>
     public double EpisodeSizeGb { get; set; } = 2.5;
 
+    /// <summary>Gets or sets whether a series request only asks for the first missing season (saves space);
+    /// when false, every missing season is requested.</summary>
+    public bool TvFirstSeasonOnly { get; set; } = true;
+
     /// <summary>Gets or sets whether Jellyfin users without a linked Seerr account may request (as the API key owner).</summary>
     public bool AllowUnmappedUsers { get; set; }
 

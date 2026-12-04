@@ -57,6 +57,14 @@
                     <div class="fieldDescription checkboxFieldDescription">Seerr only applies it for users with the <b>Advanced Requests</b> permission. Alternatively, make your 1080p profile the default for the Radarr/Sonarr servers in Seerr.</div>
                 </div>
 
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label class="emby-checkbox-label">
+                        <input is="emby-checkbox" type="checkbox" id="TvFirstSeasonOnly" />
+                        <span>Series: download only one season at a time</span>
+                    </label>
+                    <div class="fieldDescription checkboxFieldDescription">Requests season 1 of a new series; once you have it, the button gets the next season. Turn off to request every missing season at once.</div>
+                </div>
+
                 <h3 class="sectionTitle">Storage guard</h3>
                 <p class="fieldDescription">The download button is disabled when the target root folder doesn't have room. Free space is read from Radarr/Sonarr through Seerr.</p>
                 <div class="inputContainer">
@@ -102,7 +110,7 @@
             var text = ['SeerrUrl', 'ApiKey', 'PublicSeerrUrl', 'QualityKeyword'];
             var nums = ['ReserveFreeSpaceGb', 'MovieSizeGb', 'EpisodeSizeGb'];
             var selects = ['MovieProfileId', 'TvProfileId'];
-            var bools = ['SendProfileOverride', 'EnableHomeRows', 'EnablePersonalRecommendations', 'EnableSearch', 'EnableDetailRecommendations', 'AllowUnmappedUsers', 'InjectClientScript'];
+            var bools = ['SendProfileOverride', 'TvFirstSeasonOnly', 'EnableHomeRows', 'EnablePersonalRecommendations', 'EnableSearch', 'EnableDetailRecommendations', 'AllowUnmappedUsers', 'InjectClientScript'];
 
             function $(id) { return page.querySelector('#' + id); }
 

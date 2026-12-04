@@ -7,7 +7,7 @@
     'use strict';
 
     if (window.__seerrBridge) return;
-    window.__seerrBridge = { version: '1.2.0' };
+    window.__seerrBridge = { version: '1.3.0' };
 
     const S = { UNKNOWN: 1, PENDING: 2, PROCESSING: 3, PARTIAL: 4, AVAILABLE: 5, BLOCKED: 6, DELETED: 7 };
     const TICK_MS = 500;
@@ -155,7 +155,9 @@
             return { label: 'Storage full', icon: 'block', disabled: true, title: why };
         }
         return {
-            label: m.status === S.PARTIAL ? 'Get the rest in 1080p' : 'Download 1080p',
+            label: m.mediaType === 'tv' && cfg.tvFirstSeasonOnly
+                ? (m.status === S.PARTIAL ? 'Download next season · 1080p' : 'Download season 1 · 1080p')
+                : (m.status === S.PARTIAL ? 'Get the rest in 1080p' : 'Download 1080p'),
             icon: 'file_download',
             primary: true,
             title: st && st.profile ? 'Quality profile: ' + st.profile : null,
