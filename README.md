@@ -72,6 +72,25 @@ Only seasons from **your own** Seerr request can be deleted. This applies to adm
 
 Sonarr is reached with the address and API key configured in Seerr (Seerr → Settings → Services), so that address must also be reachable from the Jellyfin server.
 
+## Phones, tablets and TVs
+
+The interface follows the layout Jellyfin is using (desktop, mobile or TV):
+
+- **Phones and tablets**:
+  - Tapping a Seerr poster opens its popup. Cards have no hover buttons, so a tap never starts a download by itself.
+  - On phones the popup is a full-screen sheet that respects notches and home indicators.
+  - Back (gesture, button or browser) closes the popup, the same way Jellyfin's own dialogs close.
+  - On the Requests page, rows are compact and the season list uses the full width.
+- **TVs (remote control)**:
+  - Seerr cards, tabs and buttons can all be reached with the arrow keys, and show the same focus effect as Jellyfin's.
+  - The popup keeps the remote's focus inside it, the remote's Back closes it, and focus returns to the card you came from.
+  - The Requests page keeps your place when it refreshes every 10 seconds.
+  - "Open in Seerr" is hidden on TV.
+
+This applies wherever the Jellyfin **web** interface runs: browsers, the official Jellyfin Android and iOS apps, the
+desktop app, and the LG webOS / Samsung Tizen TV apps. Native clients that don't use the web interface (the Android TV
+app, Swiftfin, Findroid, Infuse, Roku…) can't load web plugins, so Seerr Bridge doesn't show up in them.
+
 ## Languages
 
 The interface is available in **English** and **French** and follows each user's Jellyfin display language

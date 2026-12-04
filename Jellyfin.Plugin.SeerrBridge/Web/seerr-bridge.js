@@ -7,7 +7,7 @@
     'use strict';
 
     if (window.__seerrBridge) return;
-    window.__seerrBridge = { version: '1.6.0' };
+    window.__seerrBridge = { version: '1.7.0' };
 
     const S = { UNKNOWN: 1, PENDING: 2, PROCESSING: 3, PARTIAL: 4, AVAILABLE: 5, BLOCKED: 6, DELETED: 7 };
     const TICK_MS = 500;
@@ -32,6 +32,14 @@
 .sb-card .cardOverlayContainer { display: flex; align-items: center; justify-content: center; }
 .sb-card .cardOverlayButton[disabled] { opacity: .55; cursor: default; }
 .sb-note { opacity: .7; padding: .5em 0 1.5em; }
+/* Fallbacks matching jellyfin-web's own tab, indicator and progress styles: those stylesheets are loaded lazily, and
+   may not be there yet when the Discover/Requests page is the first page opened. :where() keeps them at zero
+   specificity, so Jellyfin's real rules and any theme always win once loaded. */
+:where(.sb-hub-tabs) .emby-tab-button { box-sizing: border-box; background: transparent; box-shadow: none; border: 0; cursor: pointer; outline: none; width: auto; font-family: inherit; font-size: inherit; display: inline-block; vertical-align: middle; flex-shrink: 0; margin: 0; padding: 1.5em 1.5em; position: relative; height: auto; min-width: initial; line-height: 1.25; border-radius: 0; overflow: hidden; font-weight: 600; }
+:where(.sb-card .indicator, .sb-card .countIndicator, .sb-card .playedIndicator) { border-radius: 100em; display: flex; align-items: center; justify-content: center; width: 2em; height: 2em; color: #fff; }
+:where(.sb-card .indicatorIcon) { width: auto; height: auto; font-size: 1.6em; }
+:where(.sb-dl .sb-progress) { background: rgba(51,51,51,.8); }
+:where(.sb-dl .itemProgressBarForeground) { position: absolute; top: 0; bottom: 0; left: 0; }
 .sb-hub-tabs { margin: .5em 0 1em; }
 .sb-hub-tabs .emby-tabs-slider { display: flex; gap: .25em; }
 .sb-hub-search { margin-bottom: 1em; }
@@ -40,7 +48,12 @@
 .sb-req-scope { display: flex; gap: .4em; padding: 0 !important; }
 .sb-req-scope .emby-button { margin: 0; }
 .sb-req-summary { margin: -.3em 0 1em; }
-.sb-req { align-items: flex-start; }
+.sb-req { align-items: flex-start; flex-wrap: wrap; }
+.sb-req > .listItemBody { flex: 1 1 0; min-width: 0; }
+.sb-req > .sb-seasons { flex: 0 0 100%; box-sizing: border-box; padding-left: 5.5em; }
+.sb-req-img { cursor: pointer; }
+.sb-req-img:focus { outline: none; }
+.sb-req-img:focus-visible, .layout-tv .sb-req-img:focus { outline: .2em solid currentColor; outline-offset: .15em; }
 .sb-req .sb-req-img { width: 4.5em; height: 6.75em; flex: 0 0 auto; background-size: cover; background-position: center; border-radius: .2em; }
 .sb-req h3 { margin: 0 0 .2em; font-size: 1.1em; font-weight: 500; }
 .sb-req-state { display: flex; align-items: center; gap: .35em; margin-top: .3em; }
@@ -49,15 +62,17 @@
 .sb-dl .sb-progress { position: relative; height: .35em; border-radius: .2em; overflow: hidden; }
 .sb-dl .sb-progress .itemProgressBarForeground { height: 100%; }
 .sb-dl-facts { margin-top: .35em; }
-.sb-req-actions { display: flex; align-items: center; }
+.sb-req-actions { display: flex; align-items: center; flex: 0 0 auto; }
 .sb-seasons { margin-top: .8em; border-top: 1px solid rgba(128,128,128,.25); }
 .sb-season { display: flex; align-items: center; gap: 1em; padding: .55em 0; border-bottom: 1px solid rgba(128,128,128,.15); }
 .sb-season-main { flex: 1 1 auto; min-width: 0; }
 .sb-season .sb-req-state { margin-top: .15em; }
 .sb-season .sb-dl { margin-top: .35em; }
 .sb-season-actions { display: flex; align-items: center; flex: 0 0 auto; }
+html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
 .sb-modal { position: fixed; inset: 0; z-index: 1100; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.6); }
-.sb-modal .sb-dialog { position: relative; width: min(960px, 94vw); max-height: 90vh; overflow: auto; }
+.sb-modal .sb-dialog { position: relative; width: min(960px, 94vw); max-height: 90vh; max-height: 90dvh; margin: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.sb-modal-tv .sb-dialog { width: min(1500px, 88vw); }
 .sb-hero { position: relative; background: center / cover no-repeat; }
 .sb-hero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.25), rgba(0,0,0,.85)); }
 .sb-hero-inner { position: relative; z-index: 1; display: flex; gap: 1.5em; align-items: flex-end; padding: 2.5em 2em 1.2em; color: #fff; }
@@ -68,10 +83,29 @@
 .sb-hero .sb-buttons .emby-button { margin: 0; }
 .sb-body { padding: 0 2em 1em; }
 .sb-body p { line-height: 1.5; max-width: 70ch; }
-.sb-close { position: absolute; top: .5em; right: .5em; z-index: 2; color: #fff; }
-.sb-toast { position: fixed; left: 50%; bottom: 2em; z-index: 1200; transform: translateX(-50%); max-width: 90vw; padding: .8em 1.3em; border-radius: .3em; background: #333; color: #fff; box-shadow: 0 .3em 1em rgba(0,0,0,.4); }
+.sb-close { position: absolute; top: .5em; right: .5em; z-index: 2; color: #fff; background: rgba(0,0,0,.35) !important; border-radius: 50%; }
+.sb-toast { position: fixed; left: 50%; bottom: calc(2em + env(safe-area-inset-bottom, 0px)); z-index: 1200; transform: translateX(-50%); max-width: 90vw; padding: .8em 1.3em; border-radius: .3em; background: #333; color: #fff; box-shadow: 0 .3em 1em rgba(0,0,0,.4); }
 .sb-toast.err { background: #a12222; }
-@media (max-width: 600px) { .sb-hero-inner { flex-direction: column; align-items: flex-start; padding: 2em 1.2em 1em; } .sb-hero-inner .card { width: 110px; } .sb-body { padding: 0 1.2em 1em; } }
+/* Phones: the popup becomes a full-screen sheet; request rows get compact. */
+@media (max-width: 600px), (max-height: 500px) and (max-width: 950px) {
+  .sb-modal { align-items: stretch; }
+  .sb-modal .sb-dialog { width: 100vw; max-width: none; height: 100%; max-height: none; border-radius: 0; }
+  .sb-close { top: calc(.5em + env(safe-area-inset-top, 0px)); right: calc(.5em + env(safe-area-inset-right, 0px)); }
+  .sb-body { padding: 0 1em calc(1em + env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-width: 600px) {
+  .sb-hero-inner { flex-direction: column; align-items: flex-start; gap: 1em; padding: calc(3em + env(safe-area-inset-top, 0px)) 1em 1em; }
+  .sb-hero-inner .card { width: 110px; }
+  .sb-hero h2 { font-size: 1.45em; }
+  .sb-hero .sb-buttons, .sb-hero .sb-buttons .emby-button { width: 100%; }
+  .sb-hero .sb-buttons .emby-button { justify-content: center; }
+  .sb-req .sb-req-img { width: 3.6em; height: 5.4em; }
+  .sb-req h3 { font-size: 1em; }
+  .sb-req-actions { flex-direction: column; }
+  .sb-req > .sb-seasons { padding-left: 0; }
+  .sb-season { gap: .5em; }
+  .sb-req-head .sectionTitle { margin-bottom: .2em; }
+}
 `;
 
     // ------------------------------------------------------------------ i18n
@@ -184,6 +218,16 @@
             if (c == null || c === false) continue;
             node.append(c instanceof Node ? c : document.createTextNode(String(c)));
         }
+        tvFocus(node);
+        return node;
+    }
+
+    /** On TV, jellyfin-web's buttons carry `show-focus`, which styles the one the remote is on (accent colour, scale). */
+    function tvFocus(node) {
+        if ((node.tagName === 'BUTTON' || node.tagName === 'A') && /\b(emby-button|paper-icon-button-light)\b/.test(node.className)
+            && document.documentElement.classList.contains('layout-tv')) {
+            node.classList.add('show-focus');
+        }
         return node;
     }
 
@@ -249,8 +293,8 @@
     }
 
     function goToItem(id) {
-        closeModal();
-        location.hash = '#/details?id=' + encodeURIComponent(id);
+        // Leave the popup's history entry first, so Back from the item page returns here rather than to a closed popup.
+        closeModal(() => { location.hash = '#/details?id=' + encodeURIComponent(id); });
     }
 
     // ------------------------------------------------------------------ cards (native Jellyfin markup)
@@ -304,7 +348,8 @@
         if (btn.dataset.kind === 'icon') {
             btn.replaceChildren(h('span', { class: 'material-icons cardOverlayButtonIcon cardOverlayButtonIcon-hover ' + s.icon, 'aria-hidden': 'true' }));
         } else {
-            btn.className = 'emby-button raised' + (s.primary && !s.disabled ? ' button-submit' : '');
+            btn.className = 'sb-action emby-button raised' + (s.primary && !s.disabled ? ' button-submit' : '');
+            tvFocus(btn);
             btn.replaceChildren(icon(s.icon), h('span', null, s.label));
         }
     }
@@ -358,7 +403,15 @@
         h('div', { class: 'cardIndicators' }, indicator(m)));
     }
 
+    // jellyfin-web puts the active layout on <html>: layout-desktop, layout-mobile or layout-tv.
+    const isTV = () => document.documentElement.classList.contains('layout-tv');
     const isHoverLayout = () => !/\blayout-(mobile|tv)\b/.test(document.documentElement.className);
+
+    /** Same TV sizing/focus classes jellyfin-web's emby-itemscontainer adds to its own containers. */
+    function layoutContainer(el) {
+        if (isTV()) el.classList.add('itemsContainer-tv');
+        return asItemsContainer(el);
+    }
 
     /**
      * Same DOM as jellyfin-web's cardBuilder for an overflow portrait card, so themes and other plugins
@@ -369,8 +422,13 @@
     function card(m, opts) {
         opts = opts || {};
         const shape = opts.shape || 'overflowPortrait';
+        // Like jellyfin-web's cardBuilder: on TV a card is a <button> with focus styling (reachable with the remote's
+        // arrows) and no hover overlay; on touch screens there is no hover overlay either (an invisible download
+        // button in the middle of the poster would catch taps), so tapping opens the popup with the real buttons.
+        const tv = isTV() && !opts.noOverlay;
+        const overlay = !opts.noOverlay && isHoverLayout();
         const attrs = {
-            class: 'card ' + shape + 'Card' + (isHoverLayout() ? ' card-hoverable' : '') + ' card-withuserdata sb-card',
+            class: 'card ' + shape + 'Card' + (overlay ? ' card-hoverable' : '') + (tv ? ' show-focus show-animation' : '') + ' card-withuserdata sb-card',
             'data-index': opts.index != null ? opts.index : 0,
             'data-prefix': '',
             'data-sb': key(m),
@@ -386,21 +444,24 @@
                 'data-isfolder': m.mediaType === 'tv' ? 'true' : 'false',
             });
         }
-        const node = h('div', attrs,
+        if (tv) attrs.type = 'button';
+        const node = h(tv ? 'button' : 'div', attrs,
             h('div', { class: 'cardBox cardBox-bottompadded' },
                 h('div', { class: 'cardScalable' },
                     h('div', { class: 'cardPadder cardPadder-' + shape }),
                     cardImage(m),
-                    opts.noOverlay ? null : h('div', { class: 'cardOverlayContainer' }, actionButton(m, 'icon'))),
+                    overlay ? h('div', { class: 'cardOverlayContainer' }, actionButton(m, 'icon')) : null),
                 opts.noFooter ? null : h('div', { class: 'cardFooter' },
                     h('div', { class: 'cardText cardTextCentered cardText-first' }, h('bdi', null, m.title)),
                     h('div', { class: 'cardText cardTextCentered cardText-secondary' }, h('bdi', null, m.year || ' ')))));
         node._sbMedia = m;
         if (!opts.noOverlay) {
-            const open = () => (m.status === S.AVAILABLE && m.jellyfinId ? goToItem(m.jellyfinId) : openModal(m));
-            node.tabIndex = 0;
+            const open = () => (m.status === S.AVAILABLE && m.jellyfinId ? goToItem(m.jellyfinId) : openModal(m, node));
             node.addEventListener('click', open);
-            node.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === node) open(); });
+            if (!tv) {
+                node.tabIndex = 0;
+                node.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === node) open(); });
+            }
         }
         return node;
     }
@@ -462,7 +523,7 @@
         // innerHTML so jellyfin-web upgrades <div is="emby-scroller"> (scroll buttons, focus handling) like its own rows.
         section.innerHTML = tpl.html;
         section.querySelector('.sectionTitle').textContent = title;
-        const list = asItemsContainer(section.querySelector('.scrollSlider'));
+        const list = layoutContainer(section.querySelector('.scrollSlider'));
         const scroller = section.querySelector('[is="emby-scroller"]');
         list.append(...placeholders(8));
         // jellyfin-web normally takes over the scroller (arrow buttons, hidden scrollbar). If it hasn't
@@ -489,20 +550,65 @@
 
     // ------------------------------------------------------------------ modal
 
-    function closeModal() {
-        document.querySelectorAll('.sb-modal').forEach((m) => m.remove());
+    // The popup behaves like Jellyfin's own dialogs: it adds a history entry (same URL) so the phone's / browser's
+    // Back closes it, closes on the TV remote's Back (jellyfin-web's "back" command) and Escape, keeps the remote's
+    // arrow navigation inside it (focuscontainer), locks the page scroll, and gives focus back to the card on close.
+    const modal = { el: null, opener: null, history: false, then: null };
+
+    function removeModal() {
+        if (!modal.el) return;
+        modal.el.remove();
+        modal.el = null;
+        document.documentElement.classList.remove('sb-modal-open');
         document.removeEventListener('keydown', escClose, true);
+        document.removeEventListener('command', backClose, true);
+        const opener = modal.opener;
+        modal.opener = null;
+        if (opener && opener.isConnected && !modal.then) {
+            try { opener.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+        }
     }
+
+    /** Closes the popup; `then` runs once its history entry is gone (e.g. to navigate somewhere else). */
+    function closeModal(then) {
+        const fn = typeof then === 'function' ? then : null;
+        if (modal.el && modal.history && history.state && history.state.sbModal) {
+            modal.then = fn;
+            modal.history = false;
+            removeModal();
+            history.back(); // the popstate handler runs `then`
+            return;
+        }
+        modal.history = false;
+        removeModal();
+        if (fn) fn();
+    }
+
+    window.addEventListener('popstate', () => {
+        if (modal.then) {
+            const fn = modal.then;
+            modal.then = null;
+            setTimeout(fn, 0);
+            return;
+        }
+        if (modal.el && !(history.state && history.state.sbModal)) {
+            modal.history = false;
+            removeModal();
+        }
+    });
 
     function escClose(e) {
-        if (e.key === 'Escape') { e.stopPropagation(); closeModal(); }
+        if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); closeModal(); }
     }
 
-    function openModal(m) {
-        closeModal();
+    function backClose(e) {
+        if (e.detail && e.detail.command === 'back' && modal.el) { e.preventDefault(); e.stopPropagation(); closeModal(); }
+    }
+
+    function openModal(m, opener) {
         const btn = actionButton(m, 'text');
         const buttons = h('div', { class: 'sb-buttons', 'data-sb': key(m) }, btn,
-            cfg.publicUrl ? h('a', { class: 'emby-button raised button-alt sb-link-external', href: cfg.publicUrl + '/' + m.mediaType + '/' + m.id, target: '_blank', rel: 'noopener' },
+            cfg.publicUrl && !isTV() ? h('a', { class: 'emby-button raised button-alt sb-link-external', href: cfg.publicUrl + '/' + m.mediaType + '/' + m.id, target: '_blank', rel: 'noopener' },
                 icon('open_in_new'), h('span', null, t('openInSeerr'))) : null);
         const hero = h('div', { class: 'sb-hero', style: m.backdrop ? 'background-image:url("' + m.backdrop + '")' : null },
             h('div', { class: 'sb-hero-inner' },
@@ -514,13 +620,34 @@
         const body = h('div', { class: 'sb-body' },
             m.overview ? h('p', null, m.overview) : null,
             row(t('moreLikeThis'), () => bridge('Recommendations/' + m.mediaType + '/' + m.id, null, 30 * 60e3), { variant: 'details', quiet: true, limit: 20 }));
-        const dialog = h('div', { class: 'dialog sb-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': m.title },
-            h('button', { class: 'paper-icon-button-light sb-close', type: 'button', 'aria-label': t('close'), onclick: closeModal }, icon('close')),
+        const dialog = h('div', { class: 'dialog sb-dialog focuscontainer', role: 'dialog', 'aria-modal': 'true', 'aria-label': m.title },
+            h('button', { class: 'paper-icon-button-light sb-close', type: 'button', 'aria-label': t('close'), title: t('close'), onclick: () => closeModal() }, icon('close')),
             hero, body);
-        const overlay = h('div', { class: 'sb-modal', onclick: (e) => { if (e.target === overlay) closeModal(); } }, dialog);
-        document.body.append(overlay);
-        document.addEventListener('keydown', escClose, true);
-        btn.focus();
+        const overlay = h('div', { class: 'sb-modal' + (isTV() ? ' sb-modal-tv' : ''), onclick: (e) => { if (e.target === overlay) closeModal(); } }, dialog);
+
+        if (modal.el) {
+            // Opened from "More like this" inside the popup: swap the content, keep the history entry and the opener.
+            modal.el.replaceWith(overlay);
+            modal.el = overlay;
+        } else {
+            modal.el = overlay;
+            modal.opener = opener || (document.activeElement !== document.body ? document.activeElement : null);
+            document.body.append(overlay);
+            document.documentElement.classList.add('sb-modal-open');
+            document.addEventListener('keydown', escClose, true);
+            document.addEventListener('command', backClose, true);
+            try {
+                // Same URL, so jellyfin-web's router doesn't navigate; keep its state ({ usr, key, idx }) consistent.
+                const st = Object.assign({}, history.state, { sbModal: true, key: Math.random().toString(36).slice(2, 10) });
+                if (typeof st.idx === 'number') st.idx += 1;
+                history.pushState(st, '');
+                modal.history = true;
+            } catch (e) {
+                modal.history = false;
+            }
+        }
+        dialog.scrollTop = 0;
+        try { btn.focus({ preventScroll: true }); } catch (e) { btn.focus(); }
     }
 
     // ------------------------------------------------------------------ personal seeds
@@ -742,7 +869,7 @@
     function hubTabs(active) {
         const tab = (id, label) => h('button', {
             type: 'button',
-            class: 'emby-tab-button emby-button' + (active === id ? ' emby-tab-button-active' : ''),
+            class: 'emby-tab-button emby-button' + (isTV() ? ' show-focus' : '') + (active === id ? ' emby-tab-button-active' : ''),
             onclick: () => { location.hash = '#/' + HUB_ROUTE + '?tab=' + id; },
         }, h('div', { class: 'emby-button-foreground' }, label));
         return h('div', { class: 'sb-hub-tabs padded-left padded-right' },
@@ -779,7 +906,7 @@
                     row(t('comingSoon'), () => bridge('Discover/upcoming'), { quiet: true }));
                 return;
             }
-            const grid = asItemsContainer(h('div', { class: 'itemsContainer vertical-wrap padded-left padded-right' }, placeholders(12, 'portrait')));
+            const grid = layoutContainer(h('div', { class: 'itemsContainer vertical-wrap padded-left padded-right focuscontainer-x' }, placeholders(12, 'portrait')));
             const more = h('button', { type: 'button', class: 'emby-button raised sb-more hide' }, h('span', null, t('moreResults')));
             results.append(h('div', { class: 'verticalSection sb-section' },
                 h('h2', { class: 'sectionTitle sectionTitle-cards padded-left padded-right' }, t('resultsFor', { q })),
@@ -863,7 +990,7 @@
         if (s.canDownload) {
             const full = storageInfo && storageInfo.ok === false;
             actions.append(h('button', {
-                type: 'button', class: 'paper-icon-button-light', disabled: full,
+                type: 'button', class: 'paper-icon-button-light', disabled: full, 'data-sb-act': 'download-' + s.number,
                 title: full ? t('noSpace') : t('downloadSeasonTitle', { n: s.number }),
                 'aria-label': t('downloadSeasonAria', { n: s.number }),
                 onclick: async (e) => {
@@ -882,7 +1009,7 @@
         if (s.canDelete) {
             const pending = s.state === 'pending';
             actions.append(h('button', {
-                type: 'button', class: 'paper-icon-button-light sb-season-delete',
+                type: 'button', class: 'paper-icon-button-light sb-season-delete', 'data-sb-act': 'delete-' + s.number,
                 title: pending ? t('removeSeasonTitle', { n: s.number }) : t('deleteSeasonTitle', { n: s.number }),
                 'aria-label': t('deleteSeasonAria', { n: s.number }),
                 onclick: async (e) => {
@@ -936,14 +1063,14 @@
 
         const actions = h('div', { class: 'listViewUserDataButtons sb-req-actions' });
         if (r.jellyfinId && (r.mediaStatus === S.AVAILABLE || r.mediaStatus === S.PARTIAL)) {
-            actions.append(h('button', { type: 'button', class: 'paper-icon-button-light', title: t('openInLibrary'), onclick: () => goToItem(r.jellyfinId) }, icon('play_arrow')));
+            actions.append(h('button', { type: 'button', class: 'paper-icon-button-light', title: t('openInLibrary'), 'aria-label': t('openInLibrary'), 'data-sb-act': 'play', onclick: () => goToItem(r.jellyfinId) }, icon('play_arrow')));
         }
         let seasonsPanel = null;
         if (r.mediaType === 'tv') {
             const open = hub.expanded.has(r.requestId);
             seasonsPanel = h('div', { class: 'sb-seasons' + (open ? '' : ' hide') });
             const toggle = h('button', {
-                type: 'button', class: 'paper-icon-button-light sb-seasons-toggle', title: t('seasons'), 'aria-expanded': open ? 'true' : 'false',
+                type: 'button', class: 'paper-icon-button-light sb-seasons-toggle', title: t('seasons'), 'aria-label': t('seasons'), 'data-sb-act': 'seasons', 'aria-expanded': open ? 'true' : 'false',
                 onclick: () => {
                     const nowOpen = !hub.expanded.has(r.requestId);
                     if (nowOpen) hub.expanded.add(r.requestId); else hub.expanded.delete(r.requestId);
@@ -958,7 +1085,7 @@
         }
         if (r.canCancel) {
             actions.append(h('button', {
-                type: 'button', class: 'paper-icon-button-light', title: t('cancelRequest'),
+                type: 'button', class: 'paper-icon-button-light', title: t('cancelRequest'), 'aria-label': t('cancelRequest'), 'data-sb-act': 'cancel',
                 onclick: async (e) => {
                     const btn = e.currentTarget;
                     if (!confirm(t('confirmCancel', { title: r.title }))) return;
@@ -982,19 +1109,26 @@
             h('h3', { class: 'listItemBodyText' }, h('bdi', null, r.title), r.year ? h('span', { class: 'secondary' }, ' (' + r.year + ')') : null),
             h('div', { class: 'listItemBodyText secondary' }, meta),
             h('div', { class: 'listItemBodyText sb-req-state' }, icon(ic), h('span', null, label)),
-            downloadBlock(r),
-            seasonsPanel),
-        actions);
-        image.style.cursor = 'pointer';
-        image.addEventListener('click', () => (r.jellyfinId ? goToItem(r.jellyfinId)
-            : openModal({ id: r.tmdbId, mediaType: r.mediaType, title: r.title, year: r.year, poster: r.poster, status: r.mediaStatus })));
+            downloadBlock(r)),
+        actions,
+        seasonsPanel);
+        const openIt = () => (r.jellyfinId ? goToItem(r.jellyfinId)
+            : openModal({ id: r.tmdbId, mediaType: r.mediaType, title: r.title, year: r.year, poster: r.poster, status: r.mediaStatus }, image));
+        // Reachable with a TV remote / keyboard like a button.
+        Object.assign(image, { tabIndex: 0, title: r.title });
+        image.classList.add('focusable');
+        image.setAttribute('role', 'button');
+        image.setAttribute('aria-label', r.title);
+        image.dataset.sbAct = 'open-item';
+        image.addEventListener('click', openIt);
+        image.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); openIt(); } });
         return item;
     }
 
     function renderRequests(add) {
         const summary = h('div', { class: 'padded-left padded-right sb-req-summary secondary' });
         const scope = h('div', { class: 'padded-left padded-right sb-req-scope' });
-        const list = asItemsContainer(h('div', { class: 'itemsContainer vertical-list padded-left padded-right sb-req-list' }, h('div', { class: 'sb-note' }, t('loading'))));
+        const list = asItemsContainer(h('div', { class: 'itemsContainer vertical-list padded-left padded-right sb-req-list focuscontainer-x' }, h('div', { class: 'sb-note' }, t('loading'))));
         const more = h('button', { type: 'button', class: 'emby-button raised sb-more hide' }, h('span', null, t('showMore')));
         const section = h('div', { class: 'verticalSection sb-section sb-requests' },
             h('div', { class: 'sectionTitleContainer padded-left padded-right sb-req-head' },
@@ -1004,16 +1138,26 @@
         add(section);
 
         let busy = false;
-        const load = async () => {
+        let lastJson = null;
+        const load = async (opts) => {
             if (busy || !section.isConnected) return;
             busy = true;
             try {
                 const data = await call('SeerrBridge/Requests', { scope: hub.scope, take: hub.take });
+                // The list refreshes every 10 s: only re-render when something changed (and fmtAgo's minute ticks), and
+                // put focus back where it was, so a TV remote or keyboard user doesn't lose their place.
+                const json = JSON.stringify(data) + '|' + Math.floor(Date.now() / 60e3);
+                if (json === lastJson && !(opts && opts.force)) return;
+                lastJson = json;
+                const focus = document.activeElement && section.contains(document.activeElement) ? document.activeElement : null;
+                const focusReq = focus && focus.closest('[data-sb-request]');
+                const focusAct = focus && (focus.dataset.sbAct || (focus.closest('[data-sb-act]') || {}).dataset?.sbAct);
+                const focusScope = focus && focus.closest('.sb-req-scope') ? focus.dataset.sbScope : null;
                 const items = data.items || [];
                 if (data.canSeeAll) {
                     const opt = (id, label) => h('button', {
-                        type: 'button', class: 'emby-button ' + (hub.scope === id ? 'raised button-submit' : 'button-flat'),
-                        onclick: () => { hub.scope = id; hub.take = 20; load(); },
+                        type: 'button', class: 'emby-button ' + (hub.scope === id ? 'raised button-submit' : 'button-flat'), 'data-sb-scope': id,
+                        onclick: () => { hub.scope = id; hub.take = 20; load({ force: true }); },
                     }, h('span', null, label));
                     scope.replaceChildren(opt('mine', t('mine')), opt('all', t('everyone')));
                 }
@@ -1030,16 +1174,22 @@
                 } else if (!items.length) {
                     list.replaceChildren(h('div', { class: 'sb-note' }, t('noRequests')));
                 } else {
-                    list.replaceChildren(...items.map((r) => requestItem(r, load)));
+                    list.replaceChildren(...items.map((r) => requestItem(r, () => load({ force: true }))));
                 }
                 more.classList.toggle('hide', !(data.total > items.length));
+                if (focus && !focus.isConnected) {
+                    const target = (focusScope && scope.querySelector('[data-sb-scope="' + focusScope + '"]'))
+                        || (focusReq && list.querySelector('[data-sb-request="' + focusReq.dataset.sbRequest + '"] [data-sb-act="' + focusAct + '"]'))
+                        || (focusReq && list.querySelector('[data-sb-request="' + focusReq.dataset.sbRequest + '"] [data-sb-act]'));
+                    if (target) { try { target.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
+                }
             } catch (e) {
                 list.replaceChildren(h('div', { class: 'sb-note' }, t('seerrError', { msg: e.message })));
             } finally {
                 busy = false;
             }
         };
-        more.onclick = () => { hub.take += 20; load(); };
+        more.onclick = () => { hub.take += 20; load({ force: true }); };
         load();
         clearInterval(hub.timer);
         // Seerr refreshes download progress from Radarr/Sonarr about once a minute; poll while the tab is visible.
@@ -1055,6 +1205,14 @@
         add(hubTabs(tab));
         if (tab === 'requests') renderRequests(add); else renderDiscover(add);
         setHubTitle(tab);
+        // jellyfin-web auto-focuses a page when it is shown, before our content exists; on TV start on the active tab.
+        if (isTV()) {
+            const a = document.activeElement;
+            if (!a || a === document.body || !a.isConnected || page.contains(a)) {
+                const tabBtn = page.querySelector('.sb-hub-tabs .emby-tab-button-active');
+                if (tabBtn) setTimeout(() => { try { tabBtn.focus(); } catch (e) { /* ignore */ } }, 0);
+            }
+        }
     }
 
     function setHubTitle(tab) {
@@ -1155,7 +1313,7 @@
         document.head.append(h('style', { id: 'seerr-bridge-css' }, CSS));
         if (cfg.hub) interceptMenuLinks();
         setInterval(tick, TICK_MS);
-        window.addEventListener('hashchange', () => { closeModal(); setTimeout(tick, 50); });
+        window.addEventListener('hashchange', () => { modal.history = false; removeModal(); setTimeout(tick, 50); });
         document.addEventListener('viewshow', () => setTimeout(tick, 50));
         tick();
     }
