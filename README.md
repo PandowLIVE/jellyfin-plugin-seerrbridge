@@ -21,7 +21,7 @@ jellyfin-web ──(Jellyfin auth)──► /SeerrBridge/* (this plugin) ──(
 
 * The Seerr API key stays on the Jellyfin server.
 * Each request is sent as **the user's own Seerr account**. The plugin matches users by Jellyfin user ID, then by username, so Seerr's permissions, quotas, approval rules and notifications all still apply.
-* **1080p:** the request includes the Radarr/Sonarr quality profile you pick in settings. With *Auto-detect*, it uses the first profile whose name contains "1080". Seerr only uses this profile for users who have the **Advanced Requests** permission. If your users don't have it, set your 1080p profile as the default on the Radarr/Sonarr servers in Seerr instead.
+* **1080p:** the request includes the Radarr/Sonarr quality profile you pick in settings. With *Auto-detect*, it uses the first profile whose name contains "1080". It's applied for every user, as long as *Send quality profile with each request* is on (see [Download language](#download-language) for how).
 * **Storage:** free space comes from Radarr/Sonarr's root folder through Seerr. Space needed = estimated size (one movie, or the episode count of the missing seasons × the per-episode size) + the reserve you set.
 * **TV:** by default only **one season at a time** is requested: season 1 for a new series, then the next missing season once you have it. Turn off *Series: download only one season at a time* in the settings to request every missing season (except specials) at once.
 
@@ -63,6 +63,48 @@ Download progress comes from Radarr/Sonarr's queue, through Seerr, which refresh
 
 The Discover / Requests page uses jellyfin-web's built-in page for unknown routes, so the header, back button and theme work as on any other page. The *Discover* link is added to the `menuLinks` list in `config.json` as it's served, so jellyfin-web shows it natively in both the modern and classic layouts. The ⬇ Requests button is a copy of the header's own search button.
 
+### Download language
+
+*Download language* (Dashboard → Plugins → Seerr Bridge) makes every request only grab releases with that audio
+language. For example, *French* only grabs VF / MULTi releases. *Original language* only grabs releases in the title's
+original language.
+
+When you pick a language, Seerr Bridge sets this up in Radarr and Sonarr (using the servers configured in Seerr):
+
+* It adds a custom format **Seerr Bridge · French** that matches releases with that language.
+* It adds a copy of your 1080p quality profile named **HD-1080p · French**. The copy scores that format +1000 and
+  requires that score, so releases without the language are rejected. Your other scores are kept. In Radarr, the copy's
+  own *Language* is set to *Any* so it doesn't conflict.
+* Requests then use the copy. Your existing profiles are never changed. Each time you test the settings or after
+  10 minutes, the copy is rebuilt from the 1080p profile, so later changes to that profile carry over.
+
+Click **Save & test connection** to create them straight away and check they work.
+
+Seerr only accepts a chosen profile from users with the *Advanced Requests* permission. So that it applies to
+everyone, Seerr Bridge:
+
+* **Users with Advanced Requests:** requests as the user.
+* **Users Seerr would approve automatically anyway:** requests on the user's behalf (still attributed to them, and
+  their quota still applies).
+* **Everyone else:** requests as the user. The request stays *pending* as your Seerr rules require, and Seerr Bridge
+  then sets the profile on it, so it's used once an admin approves it.
+
+Language detection is done by Radarr/Sonarr. For "MULTi" releases, set *Multi Languages* on your indexers in
+Radarr/Sonarr so MULTi counts as, for example, French + English.
+
+### Deleting requests
+
+On the Requests page, the 🗑 button deletes one of **your own** requests. This applies to administrators too.
+
+* **Waiting for approval or declined:** the request is cancelled.
+* **Movie:**
+  * Its downloads are cancelled, and it's removed from Radarr **with its files**.
+  * It's reset in Seerr, so it shows as not requested and can be requested again.
+  * This is refused if someone else also requested it.
+* **Series:**
+  * The seasons of that request are deleted, as described below, and the request is removed.
+  * Other seasons are never touched: those already in the library, or requested by someone else.
+
 ### Deleting a season
 
 Only seasons from **your own** Seerr request can be deleted. This applies to administrators too.
@@ -70,7 +112,7 @@ Only seasons from **your own** Seerr request can be deleted. This applies to adm
 * **Waiting for approval:** the season is taken out of the request, or the request is cancelled if it was the only season. No files exist yet.
 * **Requested, downloading or downloaded:** through Sonarr, the season stops being monitored (so it isn't downloaded again), its queued downloads are removed from the download client, and its episode files are **deleted from disk**. Jellyfin then rescans the library, and Seerr's *availability sync* job runs two minutes later so Seerr also sees the season as gone. Until then the season shows as *Deleted*.
 
-Sonarr is reached with the address and API key configured in Seerr (Seerr → Settings → Services), so that address must also be reachable from the Jellyfin server.
+Radarr and Sonarr are reached with the address and API key configured in Seerr (Seerr → Settings → Services), so those addresses must also be reachable from the Jellyfin server.
 
 ## Phones, tablets and TVs
 
@@ -131,6 +173,7 @@ Seerr rows reuse jellyfin-web's own components, so themes, skins and plugins suc
 | `POST /SeerrBridge/Request?mediaType=&tmdbId=` | Request in 1080p as the current user |
 | `GET /SeerrBridge/Requests?scope=mine\|all&take=` | Latest requests with download progress, speed and time left |
 | `POST /SeerrBridge/Requests/{id}/Cancel` | Cancel a pending request |
+| `POST /SeerrBridge/Requests/{id}/Delete` | Delete one of your own requests (cancels it, or deletes the movie / the request's seasons with their files) |
 | `GET /SeerrBridge/Series/{tmdbId}/Seasons` | Per-season state, progress and allowed actions for the current user |
 | `POST /SeerrBridge/Request?mediaType=tv&tmdbId=&season=` | Request one specific season |
 | `POST /SeerrBridge/Series/{tmdbId}/Seasons/{n}/Delete` | Delete a season from your own request |

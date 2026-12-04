@@ -45,17 +45,17 @@ public class SeerrBridgeController : ControllerBase
     private readonly SeerrClient _seerr;
     private readonly IUserManager _userManager;
     private readonly ILibraryManager _libraryManager;
-    private readonly SonarrClient _sonarr;
+    private readonly ArrClient _arr;
     private readonly ILogger<SeerrBridgeController> _logger;
 
     public SeerrBridgeController(
         SeerrClient seerr,
-        SonarrClient sonarr,
+        ArrClient arr,
         IUserManager userManager,
         ILibraryManager libraryManager,
         ILogger<SeerrBridgeController> logger)
     {
-        _sonarr = sonarr;
+        _arr = arr;
         _libraryManager = libraryManager;
         _seerr = seerr;
         _userManager = userManager;
@@ -341,34 +341,113 @@ public class SeerrBridgeController : ControllerBase
                 }
             }
 
-            if (Config.SendProfileOverride)
+            // 3. Which quality profile: the 1080p one, or its copy that requires the download language.
+            var kind = type == "movie" ? "radarr" : "sonarr";
+            var profileId = target.ProfileId;
+            var profileName = target.ProfileName;
+            var language = Config.DownloadLanguage?.Trim();
+            if (Config.SendProfileOverride && !string.IsNullOrEmpty(language) && target.ProfileId > 0)
             {
-                body["serverId"] = target.ServerId;
-                body["profileId"] = target.ProfileId;
-                if (!string.IsNullOrEmpty(target.RootFolder))
-                {
-                    body["rootFolder"] = target.RootFolder;
-                }
+                var lp = await _arr.EnsureLanguageProfileAsync(kind, target.ServerId, target.ProfileId, language, ct).ConfigureAwait(false);
+                profileId = lp.ProfileId;
+                profileName = lp.ProfileName;
             }
 
-            // 3. Request it, attributed to the user's Seerr account (quotas, approvals and notifications apply).
-            var created = await _seerr.PostAsync("request", body, seerrUser, ct).ConfigureAwait(false);
+            // 4. Request it, attributed to the user's Seerr account (quotas, approvals and notifications apply).
+            var created = await SubmitRequestAsync(body, type, seerrUser, target, profileId, ct).ConfigureAwait(false);
             _seerr.ClearCache();
 
             var requestStatus = SeerrClient.Int(created?["status"]) ?? 1; // 1 pending approval, 2 approved
             var mediaStatus = SeerrClient.Int(created?["media"]?["status"]) ?? (requestStatus == 2 ? 3 : 2);
-            _logger.LogInformation("Seerr Bridge: {User} requested {Type} {TmdbId} ({Profile})", username, type, tmdbId, target.ProfileName);
+            _logger.LogInformation("Seerr Bridge: {User} requested {Type} {TmdbId} ({Profile})", username, type, tmdbId, profileName);
 
             return Json(new
             {
                 requestStatus,
                 mediaStatus,
-                profile = target.ProfileName,
+                profile = profileName,
                 message = requestStatus == 2
-                    ? L("requested_approved", what, target.ProfileName ?? "1080p")
+                    ? L("requested_approved", what, profileName ?? "1080p")
                     : L("requested_pending", what),
             });
         });
+    }
+
+    /// <summary>
+    /// Creates the Seerr request so that the chosen server / quality profile / root folder are really used.
+    /// Seerr only honours them from someone with the Advanced Requests (or Manage Requests) permission, so:
+    /// users who have it request as themselves; users Seerr would auto-approve anyway are requested on behalf of
+    /// (as the API key owner, with userId = the user: same outcome, and their quota still applies); everyone else
+    /// requests as themselves (it stays pending, as Seerr's rules say) and the API key owner then sets the profile on
+    /// that pending request, so it is used once an admin approves it.
+    /// </summary>
+    private async Task<JsonNode?> SubmitRequestAsync(JsonObject body, string type, int? seerrUser, ArrTarget target, int profileId, CancellationToken ct)
+    {
+        if (!Config.SendProfileOverride)
+        {
+            return await _seerr.PostAsync("request", body, seerrUser, ct).ConfigureAwait(false);
+        }
+
+        var overrides = new JsonObject { ["serverId"] = target.ServerId, ["profileId"] = profileId };
+        if (!string.IsNullOrEmpty(target.RootFolder))
+        {
+            overrides["rootFolder"] = target.RootFolder;
+        }
+
+        void ApplyOverrides(JsonObject o)
+        {
+            foreach (var (k, v) in overrides)
+            {
+                o[k] = v?.DeepClone();
+            }
+        }
+
+        if (seerrUser is null)
+        {
+            // Unlinked user allowed by the settings: the request is the API key owner's.
+            ApplyOverrides(body);
+            return await _seerr.PostAsync("request", body, null, ct).ConfigureAwait(false);
+        }
+
+        // Seerr permission bits: ADMIN 2, MANAGE_REQUESTS 16, AUTO_APPROVE 128 / _MOVIE 256 / _TV 512, REQUEST_ADVANCED 8192.
+        var perms = await _seerr.GetUserPermissionsAsync(seerrUser.Value, ct).ConfigureAwait(false) ?? 0;
+        bool Has(long bits) => (perms & 2) != 0 || (perms & bits) != 0;
+
+        if (Has(16 | 8192))
+        {
+            ApplyOverrides(body);
+            return await _seerr.PostAsync("request", body, seerrUser, ct).ConfigureAwait(false);
+        }
+
+        if (Has(128 | (type == "movie" ? 256 : 512)))
+        {
+            ApplyOverrides(body);
+            body["userId"] = seerrUser.Value;
+            return await _seerr.PostAsync("request", body, null, ct).ConfigureAwait(false);
+        }
+
+        var created = await _seerr.PostAsync("request", body, seerrUser, ct).ConfigureAwait(false);
+        var requestId = SeerrClient.Int(created?["id"]);
+        if (requestId is not null && (SeerrClient.Int(created?["status"]) ?? 1) == 1)
+        {
+            var update = new JsonObject { ["mediaType"] = type };
+            if (body["seasons"] is JsonArray seasons)
+            {
+                update["seasons"] = seasons.DeepClone();
+            }
+
+            ApplyOverrides(update);
+            try
+            {
+                await _seerr.PutAsync($"request/{requestId}", update, null, ct).ConfigureAwait(false);
+            }
+            catch (SeerrException ex)
+            {
+                _logger.LogWarning("Seerr Bridge: couldn't set the quality profile on pending request {Id}: {Message}", requestId, ex.Message);
+            }
+        }
+
+        return created;
     }
 
     /// <summary>Admin: checks the connection and lists quality profiles for the settings page.</summary>
@@ -379,9 +458,12 @@ public class SeerrBridgeController : ControllerBase
         return Guard(async () =>
         {
             _seerr.ClearCache();
+            _arr.ClearLanguageProfiles();
             var status = await _seerr.GetAsync("status", null, ct).ConfigureAwait(false);
             var radarr = await SafeTarget("radarr", ct).ConfigureAwait(false);
             var sonarr = await SafeTarget("sonarr", ct).ConfigureAwait(false);
+            var radarrLanguage = await LanguageCheck("radarr", radarr, ct).ConfigureAwait(false);
+            var sonarrLanguage = await LanguageCheck("sonarr", sonarr, ct).ConfigureAwait(false);
 
             var (jfId, name) = CurrentUser();
             int? me = jfId.HasValue ? await _seerr.ResolveSeerrUserAsync(jfId.Value, name, ct).ConfigureAwait(false) : null;
@@ -394,8 +476,36 @@ public class SeerrBridgeController : ControllerBase
                 adminLinked = me.HasValue,
                 radarr = TargetInfo(radarr),
                 sonarr = TargetInfo(sonarr),
+                language = string.IsNullOrWhiteSpace(Config.DownloadLanguage) ? null : Config.DownloadLanguage.Trim(),
+                radarrLanguage,
+                sonarrLanguage,
             });
         });
+    }
+
+    /// <summary>Settings page: prepares the download language profile now, so problems show up there and not on a request.</summary>
+    private async Task<object?> LanguageCheck(string kind, ArrTarget? target, CancellationToken ct)
+    {
+        var language = Config.DownloadLanguage?.Trim();
+        if (string.IsNullOrEmpty(language) || target is null || target.ProfileId <= 0)
+        {
+            return null;
+        }
+
+        if (!Config.SendProfileOverride)
+        {
+            return new { ok = false, error = (string?)null, profile = (string?)null, disabled = true };
+        }
+
+        try
+        {
+            var lp = await _arr.EnsureLanguageProfileAsync(kind, target.ServerId, target.ProfileId, language, ct).ConfigureAwait(false);
+            return new { ok = true, error = (string?)null, profile = lp.ProfileName, disabled = false };
+        }
+        catch (SeerrException ex)
+        {
+            return new { ok = false, error = ex.Key is null ? ex.Message : L(ex.Key, ex.Args), profile = (string?)null, disabled = false };
+        }
     }
 
     /// <summary>
@@ -466,6 +576,135 @@ public class SeerrBridgeController : ControllerBase
         });
     }
 
+    /// <summary>
+    /// Deletes one of the current user's own requests, whatever its state:
+    /// pending / declined: the request is cancelled;
+    /// movie: removed from Radarr with its files and downloads, and reset in Seerr so it can be requested again
+    /// (refused if someone else requested it too);
+    /// series: the seasons of this request are deleted (files, downloads, monitoring), then the request is removed.
+    /// Seasons that came from elsewhere or from other people's requests are never touched.
+    /// </summary>
+    [HttpPost("Requests/{requestId:int}/Delete")]
+    [Authorize]
+    public Task<IActionResult> DeleteRequest([FromRoute] int requestId, CancellationToken ct = default)
+    {
+        return Guard(async () =>
+        {
+            var (jfId, name) = CurrentUser();
+            int? seerrUser = jfId.HasValue ? await _seerr.ResolveSeerrUserAsync(jfId.Value, name, ct).ConfigureAwait(false) : null;
+            if (seerrUser is null)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = L("not_linked_short") });
+            }
+
+            JsonNode? request;
+            try
+            {
+                request = await _seerr.GetAsync($"request/{requestId}", null, ct).ConfigureAwait(false);
+            }
+            catch (SeerrException ex) when (ex.StatusCode == 404)
+            {
+                return NotFound(new { message = L("request_not_found") });
+            }
+
+            if (request is null)
+            {
+                return NotFound(new { message = L("request_not_found") });
+            }
+
+            if (SeerrClient.Int(request["requestedBy"]?["id"]) != seerrUser)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = L("not_own_request") });
+            }
+
+            var media = request["media"];
+            var type = NormalizeType(SeerrClient.Str(media?["mediaType"]) ?? SeerrClient.Str(request["type"])) ?? "movie";
+            var tmdbId = SeerrClient.Int(media?["tmdbId"]) ?? 0;
+            var mediaId = SeerrClient.Int(media?["id"]);
+            var status = SeerrClient.Int(request["status"]) ?? 1;
+
+            // Fresh details: title, every request on this title, and where it lives in Radarr/Sonarr.
+            var details = tmdbId > 0 ? await _seerr.GetAsync(WithLang($"{type}/{tmdbId}"), null, ct).ConfigureAwait(false) : null;
+            var title = SeerrClient.Str(type == "movie" ? details?["title"] : details?["name"]) ?? $"TMDB {tmdbId}";
+            var info = details?["mediaInfo"] ?? media;
+            var serviceId = SeerrClient.Int(info?["serviceId"]) ?? SeerrClient.Int(media?["serviceId"]);
+            var arrId = SeerrClient.Int(info?["externalServiceId"]) ?? SeerrClient.Int(media?["externalServiceId"]);
+
+            if (status is 1 or 3)
+            {
+                // Pending or declined: nothing was downloaded for it.
+                await _seerr.DeleteAsync($"request/{requestId}", null, ct).ConfigureAwait(false);
+                _seerr.ClearCache();
+                _logger.LogInformation("Seerr Bridge: {User} cancelled request {RequestId}", name, requestId);
+                return Json(new { action = "cancelled", message = L("request_cancelled", title) });
+            }
+
+            long bytes = 0;
+            var cancelled = 0;
+            var touchedArr = false;
+
+            if (type == "movie")
+            {
+                var others = ActiveRequests(info).Any(r => SeerrClient.Int(r["requestedBy"]?["id"]) != seerrUser);
+                if (others)
+                {
+                    return StatusCode(StatusCodes.Status409Conflict, new { message = L("shared_movie", title) });
+                }
+
+                if (serviceId is >= 0 && arrId is > 0)
+                {
+                    var res = await _arr.DeleteMediaAsync("radarr", serviceId.Value, arrId.Value, ct).ConfigureAwait(false);
+                    bytes = res.BytesFreed;
+                    cancelled = res.DownloadsCancelled;
+                    touchedArr = res.WasInArr;
+                }
+
+                // Removes the title and its requests from Seerr, so it shows as not requested and can be requested again.
+                if (mediaId is not null)
+                {
+                    await _seerr.DeleteAsync($"media/{mediaId}", null, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    await _seerr.DeleteAsync($"request/{requestId}", null, ct).ConfigureAwait(false);
+                }
+            }
+            else
+            {
+                var seasons = RequestSeasons(request.AsObject()).OrderBy(n => n).ToList();
+                if (serviceId is >= 0 && arrId is > 0)
+                {
+                    foreach (var n in seasons)
+                    {
+                        var res = await _arr.DeleteSeasonAsync(serviceId.Value, arrId.Value, n, ct).ConfigureAwait(false);
+                        bytes += res.BytesFreed;
+                        cancelled += res.DownloadsCancelled;
+                        _seerr.MarkSeasonDeleted(tmdbId, n);
+                    }
+
+                    touchedArr = true;
+                }
+
+                await _seerr.DeleteAsync($"request/{requestId}", null, ct).ConfigureAwait(false);
+                _seerr.RunJobLater("availability-sync", TimeSpan.FromMinutes(2));
+            }
+
+            _seerr.ClearCache();
+            _libraryManager.QueueLibraryScan();
+            _logger.LogInformation("Seerr Bridge: {User} deleted request {RequestId} ({Type} {TmdbId}): {Bytes} bytes, {Queue} downloads cancelled", name, requestId, type, tmdbId, bytes, cancelled);
+
+            return Json(new
+            {
+                action = "deleted",
+                bytesFreed = bytes,
+                downloadsCancelled = cancelled,
+                message = !touchedArr
+                    ? L("media_removed", title)
+                    : cancelled > 0 ? L("media_deleted_dl", title, bytes / Gb, cancelled) : L("media_deleted", title, bytes / Gb),
+            });
+        });
+    }
+
     private async Task<object> MapRequest(JsonObject r, int? seerrUser, bool isAdmin, CancellationToken ct)
     {
         var media = r["media"];
@@ -510,6 +749,7 @@ public class SeerrBridgeController : ControllerBase
             seasons = (r["seasons"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
                 .Select(s => SeerrClient.Int(s["seasonNumber"]) ?? 0).Where(n => n > 0).OrderBy(n => n).ToList(),
             canCancel = status == 1 && (isAdmin || (seerrUser.HasValue && ownerId == seerrUser)),
+            canDelete = status != 1 && seerrUser.HasValue && ownerId == seerrUser,
             downloads,
         };
     }
@@ -703,7 +943,7 @@ public class SeerrBridgeController : ControllerBase
                 return StatusCode(StatusCodes.Status409Conflict, new { message = L("not_in_sonarr") });
             }
 
-            var result = await _sonarr.DeleteSeasonAsync(sonarrServer.Value, seriesId.Value, seasonNumber, ct).ConfigureAwait(false);
+            var result = await _arr.DeleteSeasonAsync(sonarrServer.Value, seriesId.Value, seasonNumber, ct).ConfigureAwait(false);
             _seerr.MarkSeasonDeleted(tmdbId, seasonNumber);
             _seerr.ClearCache();
 

@@ -49,12 +49,17 @@
                     <input is="emby-input" type="text" id="QualityKeyword" />
                     <div class="fieldDescription" data-i18n="keywordHelp">With "Auto-detect", the first profile whose name contains this text is used (e.g. "HD-1080p").</div>
                 </div>
+                <div class="selectContainer">
+                    <label class="selectLabel" for="DownloadLanguage" data-i18n="language">Download language</label>
+                    <select is="emby-select" id="DownloadLanguage"></select>
+                    <div class="fieldDescription" data-i18n="languageHelp">Only grab releases with this audio language (e.g. French: VF / MULTi releases). Seerr Bridge creates, in Radarr and Sonarr, a custom format for the language and a copy of the quality profile above that requires it (e.g. "HD-1080p · French"); your existing profiles are not changed. Click "Save &amp; test connection" to create them now.</div>
+                </div>
                 <div class="checkboxContainer checkboxContainer-withDescription">
                     <label class="emby-checkbox-label">
                         <input is="emby-checkbox" type="checkbox" id="SendProfileOverride" />
                         <span data-i18n="sendProfile">Send quality profile with each request</span>
                     </label>
-                    <div class="fieldDescription checkboxFieldDescription" data-i18n="sendProfileHelp">Seerr only applies it for users with the <b>Advanced Requests</b> permission. Alternatively, make your 1080p profile the default for the Radarr/Sonarr servers in Seerr.</div>
+                    <div class="fieldDescription checkboxFieldDescription" data-i18n="sendProfileHelp">Applies the quality profile and download language to every request, including users without the <b>Advanced Requests</b> permission in Seerr: their requests still follow Seerr's approval rules. Needed for the download language.</div>
                 </div>
 
                 <div class="checkboxContainer checkboxContainer-withDescription">
@@ -108,7 +113,25 @@
         (function () {
             var pluginId = 'd653f26f-b4fc-4335-8a95-44b0c07a457e';
             var page = document.querySelector('#SeerrBridgeConfigPage');
-            var text = ['SeerrUrl', 'ApiKey', 'PublicSeerrUrl', 'QualityKeyword'];
+            var text = ['SeerrUrl', 'ApiKey', 'PublicSeerrUrl', 'QualityKeyword', 'DownloadLanguage'];
+
+            // Radarr/Sonarr language names (the stored value) and their ISO code, for a localized label.
+            var LANGUAGES = [['Original', null], ['English', 'en'], ['French', 'fr'], ['German', 'de'], ['Spanish', 'es'], ['Italian', 'it'],
+                ['Portuguese', 'pt'], ['Portuguese (Brazil)', 'pt-BR'], ['Dutch', 'nl'], ['Japanese', 'ja'], ['Korean', 'ko'], ['Chinese', 'zh'],
+                ['Russian', 'ru'], ['Polish', 'pl'], ['Swedish', 'sv'], ['Danish', 'da'], ['Norwegian', 'no'], ['Finnish', 'fi'],
+                ['Turkish', 'tr'], ['Arabic', 'ar'], ['Hindi', 'hi'], ['Hebrew', 'he'], ['Czech', 'cs'], ['Hungarian', 'hu'], ['Greek', 'el']];
+
+            function fillLanguages() {
+                var select = $('DownloadLanguage');
+                if (select.options.length) return;
+                var names = null;
+                try { names = new Intl.DisplayNames([locale()], { type: 'language' }); } catch (e) { /* old browser */ }
+                select.add(new Option(t('anyLanguage'), ''));
+                LANGUAGES.forEach(function (l) {
+                    var label = l[1] === null ? t('originalLanguage') : (names ? names.of(l[1]) : l[0]);
+                    select.add(new Option(label.charAt(0).toUpperCase() + label.slice(1), l[0]));
+                });
+            }
             var nums = ['ReserveFreeSpaceGb', 'MovieSizeGb', 'EpisodeSizeGb'];
             var selects = ['MovieProfileId', 'TvProfileId'];
             var bools = ['SendProfileOverride', 'TvFirstSeasonOnly', 'EnableHomeRows', 'EnablePersonalRecommendations', 'EnableSearch', 'EnableDetailRecommendations', 'EnableRequestsPage', 'AllowUnmappedUsers', 'InjectClientScript'];
@@ -131,7 +154,7 @@
                     keyword: 'Mot-clé de détection automatique',
                     keywordHelp: 'Avec « Détection automatique », le premier profil dont le nom contient ce texte est utilisé (par ex. « HD-1080p »).',
                     sendProfile: 'Envoyer le profil de qualité avec chaque demande',
-                    sendProfileHelp: 'Seerr ne l\'applique que pour les utilisateurs ayant la permission <b>Demandes avancées</b>. Sinon, définissez votre profil 1080p par défaut pour les serveurs Radarr/Sonarr dans Seerr.',
+                    sendProfileHelp: 'Applique le profil de qualité et la langue de téléchargement à chaque demande, y compris pour les utilisateurs sans la permission <b>Demandes avancées</b> dans Seerr : leurs demandes suivent toujours les règles de validation de Seerr. Nécessaire pour la langue de téléchargement.',
                     oneSeason: 'Séries : télécharger une seule saison à la fois',
                     oneSeasonHelp: 'Demande la saison 1 d\'une nouvelle série ; une fois disponible, le bouton propose la saison suivante. Désactivez pour demander toutes les saisons manquantes d\'un coup.',
                     storage: 'Protection de l\'espace disque',
@@ -151,6 +174,12 @@
                     inject: 'Ajouter l\'interface à jellyfin-web automatiquement',
                     injectHelp: 'Ajoute le script Seerr Bridge et le lien Découvrir au client web lorsqu\'il est servi. Ne désactivez que si vous chargez /SeerrBridge/client.js vous-même. Redémarrez Jellyfin après modification.',
                     save: 'Enregistrer',
+                    language: 'Langue de téléchargement',
+                    languageHelp: 'Ne récupérer que les versions avec cette langue audio (par ex. Français : versions VF / MULTi). Seerr Bridge crée, dans Radarr et Sonarr, un format personnalisé pour la langue et une copie du profil de qualité ci-dessus qui l\'exige (par ex. « HD-1080p · French ») ; vos profils existants ne sont pas modifiés. Cliquez sur « Enregistrer et tester la connexion » pour les créer maintenant.',
+                    anyLanguage: 'Toutes les langues (profil inchangé)',
+                    originalLanguage: 'Langue originale',
+                    languageProfile: '{0} : les téléchargements utilisent « {1} »',
+                    languageNeedsProfile: 'La langue de téléchargement nécessite « Envoyer le profil de qualité avec chaque demande ».',
                     autoDetect: 'Détection automatique',
                     currently: 'actuellement : {0}',
                     profileN: 'Profil n°{0}',
@@ -174,7 +203,11 @@
                     gbFree: '{0} GB free',
                     linked: '{0} Seerr user(s) linked to Jellyfin accounts',
                     notLinked: ' — your account is not linked',
-                    failed: 'Failed'
+                    failed: 'Failed',
+                    anyLanguage: 'Any language (profile unchanged)',
+                    originalLanguage: 'Original language',
+                    languageProfile: '{0}: downloads use "{1}"',
+                    languageNeedsProfile: 'The download language needs "Send quality profile with each request".'
                 }
             };
 
@@ -205,9 +238,15 @@
             }
 
             function load() {
+                fillLanguages();
                 Dashboard.showLoadingMsg();
                 return ApiClient.getPluginConfiguration(pluginId).then(function (c) {
-                    text.forEach(function (k) { $(k).value = c[k] || ''; });
+                    text.forEach(function (k) {
+                        if (k === 'DownloadLanguage' && c[k] && ![].some.call($(k).options, function (o) { return o.value === c[k]; })) {
+                            $(k).add(new Option(c[k], c[k])); // a language set by hand in the XML
+                        }
+                        $(k).value = c[k] || '';
+                    });
                     nums.forEach(function (k) { $(k).value = c[k]; });
                     selects.forEach(function (k) {
                         $(k).options[0].text = t('autoDetect');
@@ -245,6 +284,12 @@
                     (x.rootFolder || '?') + (x.freeGb != null ? ' (' + t('gbFree', x.freeGb.toLocaleString(locale())) + ')' : '');
             }
 
+            function describeLanguage(name, x) {
+                if (!x) return null;
+                if (x.disabled) return '✗ ' + t('languageNeedsProfile');
+                return x.ok ? '✓ ' + t('languageProfile', name, x.profile) : '✗ ' + name + ' : ' + x.error;
+            }
+
             function test() {
                 var out = $('SeerrTestResult');
                 out.textContent = t('testing');
@@ -263,7 +308,8 @@
                         describe('Radarr', r.radarr),
                         describe('Sonarr', r.sonarr),
                         t('linked', r.linkedUsers) + (r.adminLinked ? '' : t('notLinked'))
-                    ].join('\n');
+                    ].concat(r.language ? [describeLanguage('Radarr', r.radarrLanguage), describeLanguage('Sonarr', r.sonarrLanguage)] : [])
+                        .filter(Boolean).join('\n');
                 }).catch(function (e) {
                     var done = function (msg) { out.textContent = '✗ ' + msg; };
                     if (e && typeof e.json === 'function') {

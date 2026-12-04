@@ -69,6 +69,7 @@ public sealed class SeerrClient
     private readonly ConcurrentDictionary<string, (DateTime Expires, JsonNode? Value)> _cache = new();
     private readonly SemaphoreSlim _userLock = new(1, 1);
     private Dictionary<string, int> _userMap = new();
+    private Dictionary<int, long> _userPermissions = new();
     private DateTime _userMapExpires = DateTime.MinValue;
 
     public SeerrClient(IHttpClientFactory httpClientFactory, ILogger<SeerrClient> logger)
@@ -150,7 +151,7 @@ public sealed class SeerrClient
     }
 
     /// <summary>Finds the Seerr user linked to a Jellyfin user (by Jellyfin user id, then by username).</summary>
-    public async Task<int?> ResolveSeerrUserAsync(Guid jellyfinUserId, string? jellyfinUsername, CancellationToken ct)
+    private async Task EnsureUsersLoadedAsync(CancellationToken ct)
     {
         await _userLock.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -165,6 +166,18 @@ public sealed class SeerrClient
         {
             _userLock.Release();
         }
+    }
+
+    /// <summary>Seerr permission bits of a Seerr user (see Seerr's server/lib/permissions.ts), or null if unknown.</summary>
+    public async Task<long?> GetUserPermissionsAsync(int seerrUserId, CancellationToken ct)
+    {
+        await EnsureUsersLoadedAsync(ct).ConfigureAwait(false);
+        return _userPermissions.TryGetValue(seerrUserId, out var p) ? p : null;
+    }
+
+    public async Task<int?> ResolveSeerrUserAsync(Guid jellyfinUserId, string? jellyfinUsername, CancellationToken ct)
+    {
+        await EnsureUsersLoadedAsync(ct).ConfigureAwait(false);
 
         if (_userMap.TryGetValue("jf:" + jellyfinUserId.ToString("N"), out var id))
         {
@@ -314,6 +327,7 @@ public sealed class SeerrClient
     private async Task<Dictionary<string, int>> LoadUserMapAsync(CancellationToken ct)
     {
         var map = new Dictionary<string, int>(StringComparer.Ordinal);
+        var permissions = new Dictionary<int, long>();
         var skip = 0;
         const int Take = 250;
         while (true)
@@ -331,6 +345,11 @@ public sealed class SeerrClient
                 if (id is null)
                 {
                     continue;
+                }
+
+                if (Long(u["permissions"]) is { } perms)
+                {
+                    permissions[id.Value] = perms;
                 }
 
                 var jfId = Str(u["jellyfinUserId"]);
@@ -357,6 +376,7 @@ public sealed class SeerrClient
             skip += Take;
         }
 
+        _userPermissions = permissions;
         return map;
     }
 

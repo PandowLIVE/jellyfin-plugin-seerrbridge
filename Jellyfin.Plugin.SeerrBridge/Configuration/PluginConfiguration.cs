@@ -29,6 +29,11 @@ public class PluginConfiguration : BasePluginConfiguration
     /// Seerr only honours these for users with the "Advanced Requests" (or "Manage Requests") permission.</summary>
     public bool SendProfileOverride { get; set; } = true;
 
+    /// <summary>Gets or sets the audio language downloads must have: a Radarr/Sonarr language name ("French", "English",
+    /// "Original"...), or empty to use the quality profile as it is. When set, the plugin creates a custom format and a
+    /// copy of the quality profile requiring that language in Radarr and Sonarr, and requests use that copy.</summary>
+    public string DownloadLanguage { get; set; } = string.Empty;
+
     /// <summary>Gets or sets the free space (GB) that must remain on the download disk after a request.</summary>
     public double ReserveFreeSpaceGb { get; set; } = 50;
 

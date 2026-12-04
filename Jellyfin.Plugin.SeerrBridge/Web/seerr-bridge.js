@@ -7,7 +7,7 @@
     'use strict';
 
     if (window.__seerrBridge) return;
-    window.__seerrBridge = { version: '1.7.0' };
+    window.__seerrBridge = { version: '1.8.0' };
 
     const S = { UNKNOWN: 1, PENDING: 2, PROCESSING: 3, PARTIAL: 4, AVAILABLE: 5, BLOCKED: 6, DELETED: 7 };
     const TICK_MS = 500;
@@ -139,6 +139,9 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
             episodes: { one: '{count} episode', other: '{count} episodes' },
             noSeasons: 'No seasons found.', loadingSeasons: 'Loading seasons…', openInLibrary: 'Open in library', seasons: 'Seasons',
             cancelRequest: 'Cancel request', confirmCancel: 'Cancel the request for “{title}”?', requestCancelled: 'Request cancelled',
+            deleteRequest: 'Delete', deleteRequestMovie: 'Delete this movie from the server', deleteRequestSeries: 'Delete the seasons of this request from the server',
+            confirmDeleteMovie: 'Delete “{title}”?\n\nThe movie and its files will be permanently removed from the server, and any download in progress is cancelled. You can request it again later.',
+            confirmDeleteSeries: 'Delete your request for “{title}” ({what})?\n\nThe episode files of these seasons will be permanently removed from the server, and any download in progress is cancelled. Other seasons are kept.',
             loading: 'Loading…', showMore: 'Show more', latestRequests: 'Latest requests', mine: 'Mine', everyone: 'Everyone',
             moviesDisk: 'Movies disk: {gb} free', seriesDisk: 'Series disk: {gb} free',
             downloadingCount: { one: '{count} downloading', other: '{count} downloading' }, atSpeed: ' at {speed}',
@@ -170,6 +173,9 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
             episodes: { one: '{count} épisode', other: '{count} épisodes' },
             noSeasons: 'Aucune saison trouvée.', loadingSeasons: 'Chargement des saisons…', openInLibrary: 'Ouvrir dans la bibliothèque', seasons: 'Saisons',
             cancelRequest: 'Annuler la demande', confirmCancel: 'Annuler la demande pour « {title} » ?', requestCancelled: 'Demande annulée',
+            deleteRequest: 'Supprimer', deleteRequestMovie: 'Supprimer ce film du serveur', deleteRequestSeries: 'Supprimer les saisons de cette demande du serveur',
+            confirmDeleteMovie: 'Supprimer « {title} » ?\n\nLe film et ses fichiers seront définitivement supprimés du serveur, et tout téléchargement en cours sera annulé. Vous pourrez le redemander plus tard.',
+            confirmDeleteSeries: 'Supprimer votre demande pour « {title} » ({what}) ?\n\nLes fichiers d\'épisodes de ces saisons seront définitivement supprimés du serveur, et tout téléchargement en cours sera annulé. Les autres saisons sont conservées.',
             loading: 'Chargement…', showMore: 'Afficher plus', latestRequests: 'Dernières demandes', mine: 'Les miennes', everyone: 'Tout le monde',
             moviesDisk: 'Disque films : {gb} libres', seriesDisk: 'Disque séries : {gb} libres',
             downloadingCount: { one: '{count} en téléchargement', other: '{count} en téléchargement' }, atSpeed: ' à {speed}',
@@ -1094,6 +1100,29 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
                     catch (err) { btn.disabled = false; toast(err.message, 'err'); }
                 },
             }, icon('close')));
+        }
+
+        if (r.canDelete) {
+            actions.append(h('button', {
+                type: 'button', class: 'paper-icon-button-light sb-req-delete', 'data-sb-act': 'delete',
+                title: r.mediaType === 'movie' ? t('deleteRequestMovie') : t('deleteRequestSeries'), 'aria-label': t('deleteRequest'),
+                onclick: async (e) => {
+                    const btn = e.currentTarget;
+                    const question = r.status === 3
+                        ? t('confirmCancel', { title: r.title })
+                        : r.mediaType === 'movie' ? t('confirmDeleteMovie', { title: r.title }) : t('confirmDeleteSeries', { title: r.title, what });
+                    if (!confirm(question)) return;
+                    btn.disabled = true;
+                    try {
+                        const res = await call('SeerrBridge/Requests/' + r.requestId + '/Delete', null, 'POST');
+                        memo.clear();
+                        hub.seasonCache.delete(r.tmdbId);
+                        toast(res.message || t('requestCancelled'));
+                        refreshStorage(true);
+                        onChange();
+                    } catch (err) { btn.disabled = false; toast(err.message, 'err'); }
+                },
+            }, icon('delete')));
         }
 
         const image = h('div', {

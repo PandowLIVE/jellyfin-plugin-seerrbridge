@@ -14,7 +14,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
     public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
     {
         serviceCollection.AddSingleton<SeerrClient>();
-        serviceCollection.AddSingleton<SonarrClient>();
+        serviceCollection.AddSingleton<ArrClient>();
         serviceCollection.AddHostedService<ScriptInjector>();
         serviceCollection.AddTransient<IStartupFilter, IndexHtmlStartupFilter>();
     }
