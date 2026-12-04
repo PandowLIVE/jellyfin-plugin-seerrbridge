@@ -1,6 +1,9 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -9,8 +12,9 @@ using Microsoft.AspNetCore.Http;
 namespace Jellyfin.Plugin.SeerrBridge.Services;
 
 /// <summary>
-/// Adds the Seerr Bridge script tag to jellyfin-web's index.html as it is served.
-/// Needs no write access to the web folder and no other plugin, and survives Jellyfin updates.
+/// Adjusts two jellyfin-web files as they are served (no write access to the web folder needed, survives updates):
+/// index.html gets the Seerr Bridge script tag, and config.json gets a "Discover" entry in menuLinks,
+/// which jellyfin-web shows natively in the top navigation (modern layout) and the side menu.
 /// </summary>
 public sealed class IndexHtmlStartupFilter : IStartupFilter
 {
@@ -23,6 +27,11 @@ public sealed class IndexHtmlStartupFilter : IStartupFilter
         };
     }
 
+    private const string MenuUrl = "#/seerr";
+
+    private static bool IsConfigRequest(PathString path) =>
+        (path.Value ?? string.Empty).EndsWith("/web/config.json", StringComparison.OrdinalIgnoreCase);
+
     private static bool IsIndexRequest(PathString path)
     {
         var p = path.Value ?? string.Empty;
@@ -33,9 +42,13 @@ public sealed class IndexHtmlStartupFilter : IStartupFilter
 
     private static async Task InjectAsync(HttpContext context, Func<Task> next)
     {
+        var config = Plugin.Instance?.Configuration;
+        var isIndex = IsIndexRequest(context.Request.Path);
+        var isConfig = !isIndex && IsConfigRequest(context.Request.Path);
         if (!HttpMethods.IsGet(context.Request.Method)
-            || !IsIndexRequest(context.Request.Path)
-            || Plugin.Instance?.Configuration.InjectClientScript == false)
+            || !(isIndex || isConfig)
+            || config?.InjectClientScript == false
+            || (isConfig && config?.EnableRequestsPage == false))
         {
             await next().ConfigureAwait(false);
             return;
@@ -58,11 +71,18 @@ public sealed class IndexHtmlStartupFilter : IStartupFilter
             context.Response.Body = original;
         }
 
-        var isHtml = context.Response.ContentType?.Contains("text/html", StringComparison.OrdinalIgnoreCase) ?? false;
-        if (context.Response.StatusCode == StatusCodes.Status200OK && isHtml)
+        var contentType = context.Response.ContentType ?? string.Empty;
+        var expected = isIndex ? "text/html" : "json";
+        string? rewritten = null;
+        if (context.Response.StatusCode == StatusCodes.Status200OK && contentType.Contains(expected, StringComparison.OrdinalIgnoreCase))
         {
-            var html = Encoding.UTF8.GetString(buffer.ToArray());
-            var bytes = Encoding.UTF8.GetBytes(ScriptInjector.Inject(html));
+            var text = Encoding.UTF8.GetString(buffer.ToArray());
+            rewritten = isIndex ? ScriptInjector.Inject(text) : AddMenuLink(text);
+        }
+
+        if (rewritten is not null)
+        {
+            var bytes = Encoding.UTF8.GetBytes(rewritten);
             context.Response.Headers.Remove("ETag");
             context.Response.Headers.Remove("Last-Modified");
             context.Response.Headers.CacheControl = "no-cache";
@@ -73,5 +93,35 @@ public sealed class IndexHtmlStartupFilter : IStartupFilter
 
         buffer.Position = 0;
         await buffer.CopyToAsync(original).ConfigureAwait(false);
+    }
+
+    /// <summary>Adds { name: "Discover", icon: "explore", url: "#/seerr" } to config.json's menuLinks (once).</summary>
+    internal static string? AddMenuLink(string json)
+    {
+        try
+        {
+            if (JsonNode.Parse(json) is not JsonObject root)
+            {
+                return null;
+            }
+
+            if (root["menuLinks"] is not JsonArray links)
+            {
+                links = new JsonArray();
+                root["menuLinks"] = links;
+            }
+
+            if (links.OfType<JsonObject>().Any(l => l["url"]?.GetValue<string>() == MenuUrl))
+            {
+                return null;
+            }
+
+            links.Add(new JsonObject { ["name"] = "Discover", ["icon"] = "explore", ["url"] = MenuUrl });
+            return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            return null; // leave an unexpected config.json untouched
+        }
     }
 }

@@ -7,8 +7,8 @@ Brings Seerr (Jellyseerr / Overseerr) into the Jellyfin web UI:
 | **Home** | *Recommended for you* (from what you watch or favourite), *Trending*, *Popular movies*, *Popular series* and *Coming soon* rows. Titles you already have are hidden. |
 | **Search** | A "Not in your library? Request it" row under Jellyfin's own results. |
 | **Movie/series page** | A *More like "…"* row. |
-| **Discover page** (`#/seerr`, 🧭 header button, *Discover* in the menu) | A search bar for anything on Seerr, with results in a grid. With an empty search, it shows the discovery rows. |
-| **Requests page** (`#/seerr?tab=requests`, *Requests* in the menu) | Your latest requests and their status: waiting for approval, searching, downloading, available, declined or failed. Downloads show a progress bar, size, **speed**, **time left** and an estimated finish time, refreshed every 10 s. You can cancel pending requests. Jellyfin admins can switch between *Mine* and *Everyone*. |
+| **Discover page** (`#/seerr`, *Discover* in the top navigation / side menu) | A search bar for anything on Seerr, with results in a grid. With an empty search, it shows the discovery rows. |
+| **Requests page** (`#/seerr?tab=requests`, ⬇ button next to search in the header) | Your latest requests and their status: waiting for approval, searching, downloading, available, declined or failed. Downloads show a progress bar, size, **speed**, **time left** and an estimated finish time, refreshed every 10 s. You can cancel pending requests. Jellyfin admins can switch between *Mine* and *Everyone*. |
 | **Any card** | A **⬇ Download 1080p** button, status badges (Requested / Downloading / In library), and a details popup. Titles already in the library open the Jellyfin item. |
 
 When the Radarr/Sonarr root folder doesn't have room for the title plus your reserve, the button shows **Storage full** and is disabled. The server checks again on every request.
@@ -61,7 +61,7 @@ dotnet publish Jellyfin.Plugin.SeerrBridge/Jellyfin.Plugin.SeerrBridge.csproj -c
 
 Download progress comes from Radarr/Sonarr's queue, through Seerr, which refreshes it about once a minute. Seerr doesn't report speed, so it's calculated as size left ÷ time left, based on the download client's own estimate.
 
-The Discover / Requests page uses jellyfin-web's built-in page for unknown routes, so the header, back button and theme work as on any other page.
+The Discover / Requests page uses jellyfin-web's built-in page for unknown routes, so the header, back button and theme work as on any other page. The *Discover* link is added to the `menuLinks` list in `config.json` as it's served, so jellyfin-web shows it natively in both the modern and classic layouts. The ⬇ Requests button is a copy of the header's own search button.
 
 ## Styling & other plugins
 

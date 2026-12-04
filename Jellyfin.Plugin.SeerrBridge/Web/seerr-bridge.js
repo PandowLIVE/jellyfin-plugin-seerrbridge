@@ -7,7 +7,7 @@
     'use strict';
 
     if (window.__seerrBridge) return;
-    window.__seerrBridge = { version: '1.4.0' };
+    window.__seerrBridge = { version: '1.4.1' };
 
     const S = { UNKNOWN: 1, PENDING: 2, PROCESSING: 3, PARTIAL: 4, AVAILABLE: 5, BLOCKED: 6, DELETED: 7 };
     const TICK_MS = 500;
@@ -390,7 +390,7 @@
         closeModal();
         const btn = actionButton(m, 'text');
         const buttons = h('div', { class: 'sb-buttons', 'data-sb': key(m) }, btn,
-            cfg.publicUrl ? h('a', { class: 'emby-button raised button-alt', href: cfg.publicUrl + '/' + m.mediaType + '/' + m.id, target: '_blank', rel: 'noopener' },
+            cfg.publicUrl ? h('a', { class: 'emby-button raised button-alt sb-link-external', href: cfg.publicUrl + '/' + m.mediaType + '/' + m.id, target: '_blank', rel: 'noopener' },
                 icon('open_in_new'), h('span', null, 'Open in Seerr')) : null);
         const hero = h('div', { class: 'sb-hero', style: m.backdrop ? 'background-image:url("' + m.backdrop + '")' : null },
             h('div', { class: 'sb-hero-inner' },
@@ -844,26 +844,64 @@
         if (document.title !== title) document.title = title;
     }
 
-    /** Header button and menu entries pointing to the page, re-added if Jellyfin rebuilds the header/drawer. */
+    // Navigation. The "Discover" entry comes from config.json's menuLinks (added server-side), which jellyfin-web
+    // renders natively: in the top navigation of the modern layout and in the side menu of both layouts.
+    // menuLinks open in a new tab by design, so clicks on ours are kept in the app. A "Requests" button is added
+    // next to the search button: a copy of Jellyfin's own button in the modern (MUI) header, or a classic
+    // headerButton in the legacy header.
+
+    const DOWNLOAD_ICON_PATH = 'M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2z';
+    const REQUESTS_HASH = '#/' + HUB_ROUTE + '?tab=requests';
+
+    function interceptMenuLinks() {
+        document.addEventListener('click', (e) => {
+            const a = e.target.closest && e.target.closest('a[href]');
+            if (!a || a.classList.contains('sb-link-external')) return;
+            const href = a.getAttribute('href') || '';
+            if (!/^#\/seerr(\?|$)/.test(href)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (location.hash !== href) location.hash = href;
+        }, true);
+    }
+
+    function ensureModernHeaderButton() {
+        const search = document.querySelector('.MuiToolbar-root a[href^="#/search"]');
+        if (!search || search.parentElement.querySelector('.sb-headerButton')) return;
+        const btn = search.cloneNode(true);
+        btn.classList.add('sb-headerButton');
+        btn.classList.remove('Mui-disabled');
+        btn.removeAttribute('aria-disabled');
+        btn.removeAttribute('tabindex');
+        btn.setAttribute('href', REQUESTS_HASH);
+        btn.setAttribute('aria-label', 'Requests');
+        btn.setAttribute('title', 'Requests & downloads');
+        const svg = btn.querySelector('svg');
+        if (svg) {
+            svg.setAttribute('data-testid', 'FileDownloadIcon');
+            svg.innerHTML = '<path d="' + DOWNLOAD_ICON_PATH + '"></path>';
+        }
+        search.before(btn);
+    }
+
+    function ensureLegacyHeaderButton() {
+        const headerRight = document.querySelector('.skinHeader .headerRight');
+        if (!headerRight || headerRight.querySelector('.sb-headerButton')) return;
+        const btn = h('button', {
+            type: 'button', class: 'headerButton headerButtonRight paper-icon-button-light sb-headerButton',
+            title: 'Requests & downloads', 'aria-label': 'Requests',
+            onclick: () => { location.hash = REQUESTS_HASH; },
+        }, icon('file_download'));
+        const search = headerRight.querySelector('.headerSearchButton');
+        if (search) search.before(btn); else headerRight.prepend(btn);
+    }
+
     function ensureNavigation() {
         if (!cfg.hub) return;
-        const headerRight = document.querySelector('.skinHeader .headerRight');
-        if (headerRight && !headerRight.querySelector('.sb-headerButton')) {
-            const btn = h('button', {
-                type: 'button', class: 'headerButton headerButtonRight paper-icon-button-light sb-headerButton',
-                title: 'Discover & requests', 'aria-label': 'Discover & requests',
-                onclick: () => { location.hash = '#/' + HUB_ROUTE; },
-            }, icon('explore'));
-            const search = headerRight.querySelector('.headerSearchButton');
-            if (search) search.before(btn); else headerRight.prepend(btn);
-        }
-        const menu = document.querySelector('.mainDrawer .customMenuOptions');
-        if (menu && !menu.querySelector('.sb-navLink')) {
-            const link = (href, ic, label) => h('a', { class: 'navMenuOption lnkMediaFolder emby-button sb-navLink', href },
-                h('span', { class: 'material-icons navMenuOptionIcon ' + ic, 'aria-hidden': 'true' }),
-                h('span', { class: 'navMenuOptionText' }, label));
-            menu.append(link('#/' + HUB_ROUTE + '?tab=discover', 'explore', 'Discover'), link('#/' + HUB_ROUTE + '?tab=requests', 'file_download', 'Requests'));
-        }
+        ensureModernHeaderButton();
+        ensureLegacyHeaderButton();
+        // Strip target=_blank from our menu link so middle-click / keyboard also stay in the app.
+        document.querySelectorAll('a[href^="#/seerr"][target]').forEach((a) => { a.removeAttribute('target'); a.removeAttribute('rel'); });
     }
 
     // ------------------------------------------------------------------ boot
@@ -885,6 +923,7 @@
         }
         console.info('[SeerrBridge] ' + window.__seerrBridge.version + ' active', cfg);
         document.head.append(h('style', { id: 'seerr-bridge-css' }, CSS));
+        if (cfg.hub) interceptMenuLinks();
         setInterval(tick, TICK_MS);
         window.addEventListener('hashchange', () => { closeModal(); setTimeout(tick, 50); });
         document.addEventListener('viewshow', () => setTimeout(tick, 50));
