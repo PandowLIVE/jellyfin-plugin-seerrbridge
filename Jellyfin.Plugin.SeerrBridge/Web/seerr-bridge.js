@@ -7,7 +7,7 @@
     'use strict';
 
     if (window.__seerrBridge) return;
-    window.__seerrBridge = { version: '1.4.1' };
+    window.__seerrBridge = { version: '1.4.2' };
 
     const S = { UNKNOWN: 1, PENDING: 2, PROCESSING: 3, PARTIAL: 4, AVAILABLE: 5, BLOCKED: 6, DELETED: 7 };
     const TICK_MS = 500;
@@ -341,6 +341,17 @@
         },
     };
 
+    /**
+     * jellyfin-web calls pause()/resume() on every .itemsContainer in a page's sections (e.g. homesections.pause()
+     * when leaving the home page) without checking they exist. Its own containers are <emby-itemscontainer> elements
+     * that have them; ours are plain divs, so give them the same (no-op) API.
+     */
+    function asItemsContainer(el) {
+        if (!el.pause) el.pause = () => {};
+        if (!el.resume) el.resume = () => Promise.resolve();
+        return el;
+    }
+
     /** Builds a native section (title + horizontal scroller) and fills it from a promise of { results }. */
     function row(title, loader, opts) {
         opts = opts || {};
@@ -350,7 +361,7 @@
         // innerHTML so jellyfin-web upgrades <div is="emby-scroller"> (scroll buttons, focus handling) like its own rows.
         section.innerHTML = tpl.html;
         section.querySelector('.sectionTitle').textContent = title;
-        const list = section.querySelector('.scrollSlider');
+        const list = asItemsContainer(section.querySelector('.scrollSlider'));
         const scroller = section.querySelector('[is="emby-scroller"]');
         list.append(...placeholders(8));
         // jellyfin-web normally takes over the scroller (arrow buttons, hidden scrollbar). If it hasn't
@@ -663,7 +674,7 @@
                     row('Coming soon', () => bridge('Discover/upcoming'), { quiet: true }));
                 return;
             }
-            const grid = h('div', { class: 'itemsContainer vertical-wrap padded-left padded-right' }, placeholders(12, 'portrait'));
+            const grid = asItemsContainer(h('div', { class: 'itemsContainer vertical-wrap padded-left padded-right' }, placeholders(12, 'portrait')));
             const more = h('button', { type: 'button', class: 'emby-button raised sb-more hide' }, h('span', null, 'More results'));
             results.append(h('div', { class: 'verticalSection sb-section' },
                 h('h2', { class: 'sectionTitle sectionTitle-cards padded-left padded-right' }, 'Results for “' + q + '”'),
@@ -775,7 +786,7 @@
     function renderRequests(add) {
         const summary = h('div', { class: 'padded-left padded-right sb-req-summary secondary' });
         const scope = h('div', { class: 'padded-left padded-right sb-req-scope' });
-        const list = h('div', { class: 'itemsContainer vertical-list padded-left padded-right sb-req-list' }, h('div', { class: 'sb-note' }, 'Loading…'));
+        const list = asItemsContainer(h('div', { class: 'itemsContainer vertical-list padded-left padded-right sb-req-list' }, h('div', { class: 'sb-note' }, 'Loading…')));
         const more = h('button', { type: 'button', class: 'emby-button raised sb-more hide' }, h('span', null, 'Show more'));
         const section = h('div', { class: 'verticalSection sb-section sb-requests' },
             h('div', { class: 'sectionTitleContainer padded-left padded-right sb-req-head' },
