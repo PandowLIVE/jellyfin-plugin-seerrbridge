@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "1.11.1.0",
+        "changelog": "See https://github.com/PandowLIVE/jellyfin-plugin-seerrbridge/releases/tag/v1.11.1",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/PandowLIVE/jellyfin-plugin-seerrbridge/releases/download/v1.11.1/seerr-bridge_1.11.1.0.zip",
+        "checksum": "1bb69b434752c521e9179d4de9c1b0c4",
+        "timestamp": "2026-12-08T14:59:06Z"
+      },
+      {
         "version": "1.11.0.0",
         "changelog": "See https://github.com/PandowLIVE/jellyfin-plugin-seerrbridge/releases/tag/v1.11.0",
         "targetAbi": "10.11.0.0",
