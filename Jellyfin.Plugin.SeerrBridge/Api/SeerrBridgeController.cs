@@ -102,7 +102,7 @@ public class SeerrBridgeController : ControllerBase
             return NotFound();
         }
 
-        Response.Headers.CacheControl = "no-cache";
+        Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
         return File(stream, "application/javascript; charset=utf-8");
     }
 
@@ -252,12 +252,13 @@ public class SeerrBridgeController : ControllerBase
     /// <summary>Requests a movie, or every missing season of a show, in 1080p.</summary>
     [HttpPost("Request")]
     [Authorize]
-    public Task<IActionResult> CreateRequest([FromQuery] string mediaType, [FromQuery] int tmdbId, [FromQuery] int? season = null, CancellationToken ct = default)
+    public Task<IActionResult> CreateRequest([FromQuery] string mediaType, [FromQuery] int tmdbId, [FromQuery] int? season = null, [FromQuery] bool confirm = false, CancellationToken ct = default)
     {
         return Guard(async () =>
         {
             // Only allow downloads explicitly started by a user action in the UI (no auto-downloads or background triggers).
-            if (!string.Equals(Request.Headers["X-SeerrBridge-User-Action"].ToString(), "1", StringComparison.Ordinal))
+            var userAction = confirm || string.Equals(Request.Headers["X-SeerrBridge-User-Action"].ToString(), "1", StringComparison.Ordinal);
+            if (!userAction)
             {
                 return BadRequest(new { message = L("user_action_required") });
             }

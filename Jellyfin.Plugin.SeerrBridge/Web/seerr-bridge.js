@@ -7,7 +7,7 @@
     'use strict';
 
     if (window.__seerrBridge) return;
-    window.__seerrBridge = { version: '1.10.0' };
+    window.__seerrBridge = { version: '1.10.1' };
 
     const S = { UNKNOWN: 1, PENDING: 2, PROCESSING: 3, PARTIAL: 4, AVAILABLE: 5, BLOCKED: 6, DELETED: 7 };
     const TICK_MS = 500;
@@ -389,7 +389,7 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
         btn.dataset.busy = '1';
         btn.disabled = true;
         try {
-            const res = await call('SeerrBridge/Request', { mediaType: m.mediaType, tmdbId: m.id }, 'POST', { 'X-SeerrBridge-User-Action': '1' });
+            const res = await call('SeerrBridge/Request', { mediaType: m.mediaType, tmdbId: m.id, confirm: 'true' }, 'POST', { 'X-SeerrBridge-User-Action': '1' });
             m.status = res.mediaStatus || (res.requestStatus === 2 ? S.PROCESSING : S.PENDING);
             toast('“' + m.title + '” — ' + (res.message || t('requestedFallback')));
             memo.clear();
@@ -1019,7 +1019,7 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
                     const btn = e.currentTarget;
                     btn.disabled = true;
                     try {
-                        const res = await call('SeerrBridge/Request', { mediaType: 'tv', tmdbId: r.tmdbId, season: s.number }, 'POST', { 'X-SeerrBridge-User-Action': '1' });
+                        const res = await call('SeerrBridge/Request', { mediaType: 'tv', tmdbId: r.tmdbId, season: s.number, confirm: 'true' }, 'POST', { 'X-SeerrBridge-User-Action': '1' });
                         toast('“' + r.title + '” — ' + (res.message || t('requestedFallback')));
                         memo.clear();
                         refreshStorage(true);

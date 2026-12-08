@@ -28,8 +28,9 @@ public class TransformPayload
 /// </summary>
 public sealed class ScriptInjector : IHostedService
 {
-    // Relative to /web/index.html, so it works with any configured base URL.
-    private const string ScriptTag = "<script plugin=\"SeerrBridge\" defer src=\"../SeerrBridge/client.js\"></script>";
+    // Relative to /web/index.html, so it works with any configured base URL. Version query busts browser caches on plugin updates.
+    private static readonly string ScriptVersion = typeof(ScriptInjector).Assembly.GetName().Version?.ToString() ?? "1";
+    private static readonly string ScriptTag = $"<script plugin=\"SeerrBridge\" defer src=\"../SeerrBridge/client.js?v={ScriptVersion}\"></script>";
     private static readonly Regex ExistingTag = new("<script plugin=\"SeerrBridge\"[^>]*></script>", RegexOptions.Compiled);
     private static readonly Guid TransformationId = Guid.Parse("4f0d7c1e-5b0a-4a63-9d0e-2a7f5f1c9b11");
 
