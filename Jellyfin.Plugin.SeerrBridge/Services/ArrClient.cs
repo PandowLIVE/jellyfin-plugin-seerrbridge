@@ -20,7 +20,14 @@ public sealed record SeasonDeleteResult(int FilesDeleted, long BytesFreed, int D
 public sealed record MediaDeleteResult(bool WasInArr, long BytesFreed, int DownloadsCancelled);
 
 /// <summary>A quality profile that only accepts releases in one language (see <see cref="ArrClient.EnsureLanguageProfileAsync"/>).</summary>
-public sealed record LanguageProfile(int ProfileId, string ProfileName, string Language, bool Created);
+public sealed record LanguageProfile(
+    int ProfileId,
+    string ProfileName,
+    string Language,
+    bool Created,
+    int? LanguageProfileId = null,
+    int IndexersReady = 0,
+    int IndexersTotal = 0);
 
 /// <summary>
 /// Minimal Radarr / Sonarr v3 API client. Connection details (host, port, API key) come from the servers configured in
@@ -31,6 +38,17 @@ public sealed class ArrClient
 {
     /// <summary>Score given to the language custom format in the language profile; also its minimum score.</summary>
     private const int LanguageScore = 1000;
+
+    /// <summary>Bonus score preferring MULTi (VF + VO) releases when French is requested.</summary>
+    private const int FrenchMultiBonus = 50;
+
+    /// <summary>Bonus score preferring France French (VFF / TRUEFRENCH) over Quebec French (VFQ).</summary>
+    private const int FrenchVffBonus = 25;
+
+    private const string VostfrRegex = @"\b(VOSTFR|SUBFRENCH|SUB\.?FR)\b";
+    private const string MultiRegex = @"\bMULTi\b";
+    private const string VffRegex = @"\b(VFF|TRUEFRENCH|FRENCH)\b";
+    private const string NonVffFrenchRegex = @"\b(VFQ|VFB|VFI|VOSTFR|SUBFRENCH|SUB\.?FR)\b";
 
     private static readonly TimeSpan LanguageProfileTtl = TimeSpan.FromMinutes(10);
 
@@ -51,13 +69,22 @@ public sealed class ArrClient
 
     /// <summary>
     /// Returns a quality profile identical to <paramref name="baseProfileId"/> but that only grabs releases in
-    /// <paramref name="language"/> (an Arr language name such as "French", or "Original"). It is created on first use:
-    /// a custom format "Seerr Bridge · {language}" (language condition, required) and a copy of the base profile named
-    /// "{base} · {language}" that scores it +1000 and requires that score. Existing profiles are never modified.
+    /// <paramref name="language"/> (an Arr language name such as "French", or "Original"). It is created/updated on use:
+    /// a custom format "Seerr Bridge · {language}" (language condition, required — and for French, excluding VOSTFR/SUBFRENCH
+    /// plus preference formats for MULTi and VFF/TRUEFRENCH) and a copy of the base profile named "{base} · {language}"
+    /// that scores it +1000 and requires that score. Existing profiles are never modified.
+    /// When <paramref name="configureIndexers"/> is true, enabled indexers with empty Multi Languages are updated to include
+    /// the language so MULTi releases are recognized. On Sonarr v3 (no custom formats), falls back to a language profile.
     /// </summary>
-    public async Task<LanguageProfile> EnsureLanguageProfileAsync(string kind, int serverId, int baseProfileId, string language, CancellationToken ct)
+    public async Task<LanguageProfile> EnsureLanguageProfileAsync(
+        string kind,
+        int serverId,
+        int baseProfileId,
+        string language,
+        bool configureIndexers,
+        CancellationToken ct)
     {
-        var cacheKey = $"{kind}:{serverId}:{baseProfileId}:{language.ToLowerInvariant()}";
+        var cacheKey = $"{kind}:{serverId}:{baseProfileId}:{language.ToLowerInvariant()}:{(configureIndexers ? 1 : 0)}";
         if (_languageProfiles.TryGetValue(cacheKey, out var hit) && hit.Expires > DateTime.UtcNow)
         {
             return hit.Profile;
@@ -81,40 +108,82 @@ public sealed class ArrClient
                 ?? throw SeerrException.Keyed(409, "language_unknown", arrName, language);
             var langId = SeerrClient.Int(lang["id"]) ?? 0;
             var langName = SeerrClient.Str(lang["name"]) ?? language;
+            var isFrench = string.Equals(langName, "French", StringComparison.OrdinalIgnoreCase);
 
-            // 2. Custom format matching releases in that language.
-            var formatName = $"Seerr Bridge · {langName}";
-            var formats = await SendAsync(kind, conn, HttpMethod.Get, "customformat", null, ct).ConfigureAwait(false) as JsonArray ?? new JsonArray();
-            var format = formats.OfType<JsonObject>().FirstOrDefault(f => SeerrClient.Str(f["name"]) == formatName);
-            if (format is null)
+            // 2. Ensure indexers recognize MULTi releases as containing this language.
+            var (indexersReady, indexersTotal) = langId > 0
+                ? await EnsureIndexerMultiLanguagesAsync(kind, conn, langId, langName, configureIndexers, ct).ConfigureAwait(false)
+                : (0, 0);
+
+            // 3. Custom formats matching releases in that language (Sonarr v3 without custom formats falls back to language profiles).
+            JsonArray? formatsNode;
+            try
             {
-                var spec = new JsonObject
-                {
-                    ["name"] = langName,
-                    ["implementation"] = "LanguageSpecification",
-                    ["negate"] = false,
-                    ["required"] = true,
-                    ["fields"] = new JsonArray(new JsonObject { ["name"] = "value", ["value"] = langId }),
-                };
-                format = await SendAsync(kind, conn, HttpMethod.Post, "customformat", new JsonObject
-                {
-                    ["name"] = formatName,
-                    ["includeCustomFormatWhenRenaming"] = false,
-                    ["specifications"] = new JsonArray(spec),
-                }, ct).ConfigureAwait(false) as JsonObject ?? throw SeerrException.Keyed(502, "language_failed", arrName);
-                _logger.LogInformation("Seerr Bridge: created custom format \"{Format}\" in {Arr}", formatName, arrName);
+                formatsNode = await SendAsync(kind, conn, HttpMethod.Get, "customformat", null, ct).ConfigureAwait(false) as JsonArray ?? new JsonArray();
+            }
+            catch (SeerrException ex) when (kind == "sonarr" && ex.StatusCode == 404)
+            {
+                var v3Result = await EnsureSonarrV3LanguageProfileAsync(conn, baseProfileId, langId, langName, indexersReady, indexersTotal, ct).ConfigureAwait(false);
+                _languageProfiles[cacheKey] = (DateTime.UtcNow + LanguageProfileTtl, v3Result);
+                return v3Result;
             }
 
-            var formatId = SeerrClient.Int(format["id"]) ?? throw SeerrException.Keyed(502, "language_failed", arrName);
+            var formats = formatsNode.OfType<JsonObject>().ToList();
 
-            // 3. A copy of the base profile that requires the custom format.
+            var primarySpecs = new JsonArray(LanguageSpec(langName, langId));
+            if (isFrench)
+            {
+                primarySpecs.Add(TitleSpec("Not VOSTFR / SUBFRENCH", VostfrRegex, negate: true, required: true));
+            }
+
+            var formatName = $"Seerr Bridge · {langName}";
+            var formatId = await UpsertCustomFormatAsync(kind, conn, formats, formatName, primarySpecs, ct).ConfigureAwait(false);
+
+            var bonusFormats = new List<(int Id, string Name, int Score)>();
+            if (isFrench)
+            {
+                var multiName = "Seerr Bridge · MULTi";
+                var multiSpecs = new JsonArray(
+                    LanguageSpec(langName, langId),
+                    TitleSpec("MULTi", MultiRegex, negate: false, required: true),
+                    TitleSpec("Not VOSTFR / SUBFRENCH", VostfrRegex, negate: true, required: true));
+                var multiId = await UpsertCustomFormatAsync(kind, conn, formats, multiName, multiSpecs, ct).ConfigureAwait(false);
+                bonusFormats.Add((multiId, multiName, FrenchMultiBonus));
+
+                var vffName = "Seerr Bridge · VFF";
+                var vffSpecs = new JsonArray(
+                    LanguageSpec(langName, langId),
+                    TitleSpec("VFF / TRUEFRENCH / FRENCH", VffRegex, negate: false, required: true),
+                    TitleSpec("Not VFQ / VFB / VFI / VOSTFR", NonVffFrenchRegex, negate: true, required: true));
+                var vffId = await UpsertCustomFormatAsync(kind, conn, formats, vffName, vffSpecs, ct).ConfigureAwait(false);
+                bonusFormats.Add((vffId, vffName, FrenchVffBonus));
+            }
+
+            // 4. A copy of the base profile that requires the custom format (and ranks French tiers).
             var profiles = (await SendAsync(kind, conn, HttpMethod.Get, "qualityprofile", null, ct).ConfigureAwait(false) as JsonArray ?? new JsonArray())
                 .OfType<JsonObject>().ToList();
-            var baseProfile = profiles.FirstOrDefault(p => SeerrClient.Int(p["id"]) == baseProfileId)
+            var selectedProfile = profiles.FirstOrDefault(p => SeerrClient.Int(p["id"]) == baseProfileId)
                 ?? throw SeerrException.Keyed(409, "language_failed", arrName);
-            var baseName = SeerrClient.Str(baseProfile["name"]) ?? "Profile";
-            var copyName = $"{baseName} · {langName}";
-            var copy = profiles.FirstOrDefault(p => SeerrClient.Str(p["name"]) == copyName);
+
+            // Guard against selecting an already-generated "Base · French" profile as the base (avoids "Base · French · French" and double minFormatScore).
+            var suffix = $" · {langName}";
+            var selectedName = SeerrClient.Str(selectedProfile["name"]) ?? "Profile";
+            JsonObject baseProfile;
+            string copyName;
+            if (selectedName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                var stripped = selectedName[..^suffix.Length];
+                baseProfile = profiles.FirstOrDefault(p => string.Equals(SeerrClient.Str(p["name"]), stripped, StringComparison.OrdinalIgnoreCase))
+                    ?? selectedProfile;
+                copyName = selectedName;
+            }
+            else
+            {
+                baseProfile = selectedProfile;
+                copyName = $"{selectedName}{suffix}";
+            }
+
+            var copy = profiles.FirstOrDefault(p => string.Equals(SeerrClient.Str(p["name"]), copyName, StringComparison.OrdinalIgnoreCase));
             var created = copy is null;
 
             // Start from the base profile every time, so changes made to it later are carried over to the copy.
@@ -131,22 +200,27 @@ public sealed class ArrClient
 
             var items = desired["formatItems"] as JsonArray ?? new JsonArray();
             desired["formatItems"] = items;
-            var item = items.OfType<JsonObject>().FirstOrDefault(i => SeerrClient.Int(i["format"]) == formatId);
-            if (item is null)
+
+            // If baseProfile itself already had the primary language format scored (e.g. user deleted original base), don't double-add LanguageScore.
+            var existingPrimaryScore = items.OfType<JsonObject>()
+                .FirstOrDefault(i => SeerrClient.Int(i["format"]) == formatId) is { } existingItem
+                ? SeerrClient.Int(existingItem["score"]) ?? 0
+                : 0;
+            var baseMin = SeerrClient.Int(baseProfile["minFormatScore"]) ?? 0;
+            var effectiveBaseMin = existingPrimaryScore >= LanguageScore ? baseMin - existingPrimaryScore : baseMin;
+
+            SetFormatScore(items, formatId, formatName, LanguageScore);
+            foreach (var (bonusId, bonusName, bonusScore) in bonusFormats)
             {
-                item = new JsonObject { ["format"] = formatId, ["name"] = formatName };
-                items.Add(item);
+                SetFormatScore(items, bonusId, bonusName, bonusScore);
             }
 
-            item["score"] = LanguageScore;
-            var baseMin = SeerrClient.Int(baseProfile["minFormatScore"]) ?? 0;
-            desired["minFormatScore"] = baseMin + LanguageScore;
-            desired["cutoffFormatScore"] = Math.Max(SeerrClient.Int(baseProfile["cutoffFormatScore"]) ?? 0, baseMin + LanguageScore);
+            desired["minFormatScore"] = effectiveBaseMin + LanguageScore;
+            desired["cutoffFormatScore"] = Math.Max(SeerrClient.Int(baseProfile["cutoffFormatScore"]) ?? 0, effectiveBaseMin + LanguageScore);
             if (desired.ContainsKey("language"))
             {
-                // Radarr: the profile's own language must not reject the releases the custom format asks for.
-                var any = languages.FirstOrDefault(l => SeerrClient.Int(l["id"]) == -1);
-                desired["language"] = new JsonObject { ["id"] = -1, ["name"] = SeerrClient.Str(any?["name"]) ?? "Any" };
+                // Radarr: also enforce the language natively on the quality profile (accepts both VF and MULTi containing this language).
+                desired["language"] = new JsonObject { ["id"] = langId, ["name"] = langName };
             }
 
             JsonNode? saved;
@@ -161,7 +235,7 @@ public sealed class ArrClient
             }
 
             var id = SeerrClient.Int(saved?["id"]) ?? SeerrClient.Int(copy?["id"]) ?? throw SeerrException.Keyed(502, "language_failed", arrName);
-            var result = new LanguageProfile(id, copyName, langName, created);
+            var result = new LanguageProfile(id, copyName, langName, created, null, indexersReady, indexersTotal);
             _languageProfiles[cacheKey] = (DateTime.UtcNow + LanguageProfileTtl, result);
             return result;
         }
@@ -171,8 +245,302 @@ public sealed class ArrClient
         }
     }
 
+    /// <summary>
+    /// Ensures an existing movie (Radarr) or series (Sonarr) uses the target quality profile (and language profile on Sonarr v3).
+    /// Needed when requesting a new season of a series already in Sonarr, as Seerr does not update the series' profile.
+    /// </summary>
+    public async Task<bool> EnsureMediaProfileAsync(
+        string kind,
+        int serverId,
+        int arrId,
+        int profileId,
+        int? languageProfileId,
+        CancellationToken ct)
+    {
+        var conn = await GetConnectionAsync(kind, serverId, ct).ConfigureAwait(false);
+        var resource = kind == "radarr" ? "movie" : "series";
+
+        JsonObject? media;
+        try
+        {
+            media = await SendAsync(kind, conn, HttpMethod.Get, $"{resource}/{arrId}", null, ct).ConfigureAwait(false) as JsonObject;
+        }
+        catch (SeerrException ex) when (ex.StatusCode == 404)
+        {
+            return false;
+        }
+
+        if (media is null)
+        {
+            return false;
+        }
+
+        var changed = false;
+        if (profileId > 0 && SeerrClient.Int(media["qualityProfileId"]) != profileId)
+        {
+            media["qualityProfileId"] = profileId;
+            changed = true;
+        }
+
+        if (languageProfileId is > 0 && media.ContainsKey("languageProfileId") && SeerrClient.Int(media["languageProfileId"]) != languageProfileId.Value)
+        {
+            media["languageProfileId"] = languageProfileId.Value;
+            changed = true;
+        }
+
+        if (!changed)
+        {
+            return false;
+        }
+
+        await SendAsync(kind, conn, HttpMethod.Put, $"{resource}/{arrId}", media, ct).ConfigureAwait(false);
+        _logger.LogInformation("Seerr Bridge: updated {Kind} {Resource} {Id} to quality profile #{Profile}", kind, resource, arrId, profileId);
+        return true;
+    }
+
     /// <summary>Forgets the language profiles resolved so far (after the settings change).</summary>
     public void ClearLanguageProfiles() => _languageProfiles.Clear();
+
+    private static JsonObject LanguageSpec(string name, int langId) => new()
+    {
+        ["name"] = name,
+        ["implementation"] = "LanguageSpecification",
+        ["negate"] = false,
+        ["required"] = true,
+        ["fields"] = new JsonArray(
+            new JsonObject { ["name"] = "value", ["value"] = langId },
+            new JsonObject { ["name"] = "exceptLanguage", ["value"] = false }),
+    };
+
+    private static JsonObject TitleSpec(string name, string pattern, bool negate, bool required) => new()
+    {
+        ["name"] = name,
+        ["implementation"] = "ReleaseTitleSpecification",
+        ["negate"] = negate,
+        ["required"] = required,
+        ["fields"] = new JsonArray(new JsonObject { ["name"] = "value", ["value"] = pattern }),
+    };
+
+    private static void SetFormatScore(JsonArray items, int formatId, string formatName, int score)
+    {
+        var item = items.OfType<JsonObject>().FirstOrDefault(i => SeerrClient.Int(i["format"]) == formatId);
+        if (item is null)
+        {
+            item = new JsonObject { ["format"] = formatId, ["name"] = formatName };
+            items.Add(item);
+        }
+
+        item["score"] = score;
+    }
+
+    private async Task<int> UpsertCustomFormatAsync(
+        string kind,
+        (string Url, string ApiKey) conn,
+        List<JsonObject> existingFormats,
+        string name,
+        JsonArray specifications,
+        CancellationToken ct)
+    {
+        var arrName = kind == "radarr" ? "Radarr" : "Sonarr";
+        var existing = existingFormats.FirstOrDefault(f => string.Equals(SeerrClient.Str(f["name"]), name, StringComparison.OrdinalIgnoreCase));
+        var payload = new JsonObject
+        {
+            ["name"] = name,
+            ["includeCustomFormatWhenRenaming"] = false,
+            ["specifications"] = specifications,
+        };
+
+        if (existing is null)
+        {
+            var created = await SendAsync(kind, conn, HttpMethod.Post, "customformat", payload, ct).ConfigureAwait(false) as JsonObject
+                ?? throw SeerrException.Keyed(502, "language_failed", arrName);
+            existingFormats.Add(created);
+            _logger.LogInformation("Seerr Bridge: created custom format \"{Format}\" in {Arr}", name, arrName);
+            return SeerrClient.Int(created["id"]) ?? throw SeerrException.Keyed(502, "language_failed", arrName);
+        }
+
+        var id = SeerrClient.Int(existing["id"]) ?? throw SeerrException.Keyed(502, "language_failed", arrName);
+        if (!SpecsMatch(existing["specifications"] as JsonArray, specifications))
+        {
+            payload["id"] = id;
+            var updated = await SendAsync(kind, conn, HttpMethod.Put, $"customformat/{id}", payload, ct).ConfigureAwait(false) as JsonObject;
+            if (updated is not null)
+            {
+                existingFormats.Remove(existing);
+                existingFormats.Add(updated);
+            }
+
+            _logger.LogInformation("Seerr Bridge: updated custom format \"{Format}\" in {Arr}", name, arrName);
+        }
+
+        return id;
+    }
+
+    private static bool SpecsMatch(JsonArray? current, JsonArray desired)
+    {
+        if (current is null || current.Count != desired.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < desired.Count; i++)
+        {
+            if (current[i] is not JsonObject c || desired[i] is not JsonObject d)
+            {
+                return false;
+            }
+
+            if (!string.Equals(SeerrClient.Str(c["implementation"]), SeerrClient.Str(d["implementation"]), StringComparison.OrdinalIgnoreCase)
+                || SeerrClient.Bool(c["negate"]) != SeerrClient.Bool(d["negate"])
+                || SeerrClient.Bool(c["required"]) != SeerrClient.Bool(d["required"]))
+            {
+                return false;
+            }
+
+            var cFields = (c["fields"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+                .ToDictionary(f => SeerrClient.Str(f["name"]) ?? string.Empty, f => f["value"]?.ToJsonString(), StringComparer.OrdinalIgnoreCase);
+            foreach (var df in (d["fields"] as JsonArray ?? new JsonArray()).OfType<JsonObject>())
+            {
+                var fname = SeerrClient.Str(df["name"]) ?? string.Empty;
+                if (!cFields.TryGetValue(fname, out var cVal) || cVal != df["value"]?.ToJsonString())
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Ensures enabled Radarr/Sonarr indexers with empty Multi Languages include <paramref name="langId"/> so MULTi releases
+    /// are recognized as containing that language. Indexers that already have custom Multi Languages are left untouched.
+    /// </summary>
+    private async Task<(int Ready, int Total)> EnsureIndexerMultiLanguagesAsync(
+        string kind,
+        (string Url, string ApiKey) conn,
+        int langId,
+        string langName,
+        bool configure,
+        CancellationToken ct)
+    {
+        var arrName = kind == "radarr" ? "Radarr" : "Sonarr";
+        JsonArray? indexers;
+        try
+        {
+            indexers = await SendAsync(kind, conn, HttpMethod.Get, "indexer", null, ct).ConfigureAwait(false) as JsonArray;
+        }
+        catch (SeerrException ex)
+        {
+            _logger.LogDebug("Seerr Bridge: could not read indexers from {Arr}: {Message}", arrName, ex.Message);
+            return (0, 0);
+        }
+
+        var ready = 0;
+        var total = 0;
+        foreach (var idx in (indexers ?? new JsonArray()).OfType<JsonObject>())
+        {
+            var enabled = SeerrClient.Bool(idx["enableRss"])
+                || SeerrClient.Bool(idx["enableAutomaticSearch"])
+                || SeerrClient.Bool(idx["enableInteractiveSearch"]);
+            if (!enabled)
+            {
+                continue;
+            }
+
+            var field = (idx["fields"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+                .FirstOrDefault(f => string.Equals(SeerrClient.Str(f["name"]), "multiLanguages", StringComparison.OrdinalIgnoreCase));
+            if (field is null)
+            {
+                continue;
+            }
+
+            total++;
+            var current = (field["value"] as JsonArray ?? new JsonArray())
+                .Select(SeerrClient.Int)
+                .Where(v => v.HasValue)
+                .Select(v => v!.Value)
+                .ToList();
+
+            if (current.Contains(langId))
+            {
+                ready++;
+                continue;
+            }
+
+            if (!configure || current.Count > 0)
+            {
+                continue;
+            }
+
+            var id = SeerrClient.Int(idx["id"]);
+            if (id is null)
+            {
+                continue;
+            }
+
+            field["value"] = new JsonArray(langId);
+            try
+            {
+                await SendAsync(kind, conn, HttpMethod.Put, $"indexer/{id}?forceSave=true", idx, ct).ConfigureAwait(false);
+                ready++;
+                _logger.LogInformation("Seerr Bridge: configured Multi Languages ({Lang}) on {Arr} indexer \"{Name}\"", langName, arrName, SeerrClient.Str(idx["name"]));
+            }
+            catch (SeerrException ex)
+            {
+                _logger.LogWarning("Seerr Bridge: could not update Multi Languages on {Arr} indexer \"{Name}\": {Message}", arrName, SeerrClient.Str(idx["name"]), ex.Message);
+            }
+        }
+
+        return (ready, total);
+    }
+
+    /// <summary>Sonarr v3 fallback: uses /api/v3/languageprofile when Custom Formats don't exist.</summary>
+    private async Task<LanguageProfile> EnsureSonarrV3LanguageProfileAsync(
+        (string Url, string ApiKey) conn,
+        int baseProfileId,
+        int langId,
+        string langName,
+        int indexersReady,
+        int indexersTotal,
+        CancellationToken ct)
+    {
+        const string Kind = "sonarr";
+        var profiles = (await SendAsync(Kind, conn, HttpMethod.Get, "languageprofile", null, ct).ConfigureAwait(false) as JsonArray ?? new JsonArray())
+            .OfType<JsonObject>().ToList();
+        var name = $"Seerr Bridge · {langName}";
+        var existing = profiles.FirstOrDefault(p => string.Equals(SeerrClient.Str(p["name"]), name, StringComparison.OrdinalIgnoreCase));
+        var created = existing is null;
+
+        var template = existing ?? profiles.FirstOrDefault() ?? throw SeerrException.Keyed(409, "language_failed", "Sonarr");
+        var desired = JsonNode.Parse(template.ToJsonString())!.AsObject();
+        desired["name"] = name;
+        desired["upgradeAllowed"] = false;
+        desired["cutoff"] = new JsonObject { ["id"] = langId, ["name"] = langName };
+        if (existing is not null)
+        {
+            desired["id"] = SeerrClient.Int(existing["id"]);
+        }
+        else
+        {
+            desired.Remove("id");
+        }
+
+        foreach (var item in (desired["languages"] as JsonArray ?? new JsonArray()).OfType<JsonObject>())
+        {
+            item["allowed"] = SeerrClient.Int(item["language"]?["id"]) == langId;
+        }
+
+        JsonNode? saved = existing is null
+            ? await SendAsync(Kind, conn, HttpMethod.Post, "languageprofile", desired, ct).ConfigureAwait(false)
+            : await SendAsync(Kind, conn, HttpMethod.Put, $"languageprofile/{SeerrClient.Int(existing["id"])}", desired, ct).ConfigureAwait(false);
+
+        var lpId = SeerrClient.Int(saved?["id"]) ?? SeerrClient.Int(existing?["id"]) ?? throw SeerrException.Keyed(502, "language_failed", "Sonarr");
+        var qProfiles = (await SendAsync(Kind, conn, HttpMethod.Get, "qualityprofile", null, ct).ConfigureAwait(false) as JsonArray ?? new JsonArray())
+            .OfType<JsonObject>().ToList();
+        var qName = SeerrClient.Str(qProfiles.FirstOrDefault(p => SeerrClient.Int(p["id"]) == baseProfileId)?["name"]) ?? "1080p";
+        return new LanguageProfile(baseProfileId, $"{qName} · {langName}", langName, created, lpId, indexersReady, indexersTotal);
+    }
 
     // ------------------------------------------------------------------ deletion
 

@@ -65,20 +65,29 @@ The Discover / Requests page uses jellyfin-web's built-in page for unknown route
 
 ### Download language
 
-*Download language* (Dashboard → Plugins → Seerr Bridge) makes every request only grab releases with that audio
-language. For example, *French* only grabs VF / MULTi releases. *Original language* only grabs releases in the title's
-original language.
+*Download language* (Dashboard → Plugins → Seerr Bridge, defaults to **French**) makes every request only grab releases
+with that audio language. For example, *French* only grabs VF / VFF / VFQ / MULTi releases and rejects VOSTFR / SUBFRENCH.
+*Original language* only grabs releases in the title's original language.
 
-When you pick a language, Seerr Bridge sets this up in Radarr and Sonarr (using the servers configured in Seerr):
+When a language is set, Seerr Bridge configures the full Radarr and Sonarr pipeline (using the servers configured in Seerr):
 
-* It adds a custom format **Seerr Bridge · French** that matches releases with that language.
-* It adds a copy of your 1080p quality profile named **HD-1080p · French**. The copy scores that format +1000 and
-  requires that score, so releases without the language are rejected. Your other scores are kept. In Radarr, the copy's
-  own *Language* is set to *Any* so it doesn't conflict.
-* Requests then use the copy. Your existing profiles are never changed. Each time you test the settings or after
+* **Custom formats:** it creates/updates **Seerr Bridge · French** matching releases with that audio language (and for French,
+  explicitly excluding `VOSTFR` / `SUBFRENCH` subtitle-only releases). For French, it also adds preference formats
+  **Seerr Bridge · MULTi** (+50) and **Seerr Bridge · VFF** (+25) so Radarr and Sonarr prefer `MULTi` and France French
+  (`VFF` / `TRUEFRENCH`) over `VFQ` without blocking `VFQ` when it's the only French release available.
+* **Quality profile copy:** it adds a copy of your 1080p quality profile named **HD-1080p · French**. The copy scores the
+  primary language format +1000 and requires that score, so releases without the language are rejected while your other scores
+  are kept. In Radarr, the copy's native *Language* is also set to the chosen language. On Sonarr v3 (without Custom Formats),
+  it falls back to a Sonarr language profile.
+* **Indexer Multi Languages:** when *Configure indexers' Multi Languages automatically* is enabled (default), enabled
+  Radarr/Sonarr indexers whose *Multi Languages* setting is empty are updated to include the download language so `MULTi`
+  releases are recognized automatically. Indexers that already have custom *Multi Languages* are left untouched.
+* **Existing items:** when requesting a new season of a series already in Sonarr (or re-requesting a movie in Radarr), Seerr
+  Bridge ensures the existing item in Radarr/Sonarr is switched to the language profile before searching.
+* Requests then use the copy. Your existing base profiles are never changed. Each time you test the settings or after
   10 minutes, the copy is rebuilt from the 1080p profile, so later changes to that profile carry over.
 
-Click **Save & test connection** to create them straight away and check they work.
+Click **Save & test connection** to create them straight away and check they work (including indexer `MULTi` readiness).
 
 Seerr only accepts a chosen profile from users with the *Advanced Requests* permission. So that it applies to
 everyone, Seerr Bridge:
@@ -88,9 +97,6 @@ everyone, Seerr Bridge:
   their quota still applies).
 * **Everyone else:** requests as the user. The request stays *pending* as your Seerr rules require, and Seerr Bridge
   then sets the profile on it, so it's used once an admin approves it.
-
-Language detection is done by Radarr/Sonarr. For "MULTi" releases, set *Multi Languages* on your indexers in
-Radarr/Sonarr so MULTi counts as, for example, French + English.
 
 ### Deleting requests
 

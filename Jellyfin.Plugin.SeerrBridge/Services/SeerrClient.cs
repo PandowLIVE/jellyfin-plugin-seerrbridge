@@ -228,8 +228,9 @@ public sealed class SeerrClient
         {
             var kw = Config.QualityKeyword.Trim();
             var matches = profiles.Where(p => p.Name.Contains(kw, StringComparison.OrdinalIgnoreCase)).ToList();
-            // Prefer the most specific match, e.g. "HD-1080p" over "HD - 720p/1080p".
-            profile = matches.OrderBy(p => p.Name.Length).FirstOrDefault();
+            // Prefer base profiles (skip Seerr Bridge language copies " · ") and the most specific match, e.g. "HD-1080p".
+            var baseMatches = matches.Where(p => !p.Name.Contains(" · ", StringComparison.Ordinal)).ToList();
+            profile = (baseMatches.Count > 0 ? baseMatches : matches).OrderBy(p => p.Name.Length).FirstOrDefault();
         }
 
         var activeProfileId = Int(server["activeProfileId"]) ?? 0;

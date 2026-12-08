@@ -289,9 +289,13 @@ public class SeerrBridgeController : ControllerBase
 
             double requiredGb;
             string what = L("what_movie");
+            int? existingServiceId = null;
+            int? existingArrId = null;
             if (type == "tv")
             {
                 var show = await _seerr.GetAsync($"tv/{tmdbId}", null, ct).ConfigureAwait(false);
+                existingServiceId = SeerrClient.Int(show?["mediaInfo"]?["serviceId"]);
+                existingArrId = SeerrClient.Int(show?["mediaInfo"]?["externalServiceId"]);
                 List<int> seasons;
                 int episodes;
                 if (season is > 0)
@@ -345,19 +349,56 @@ public class SeerrBridgeController : ControllerBase
             var kind = type == "movie" ? "radarr" : "sonarr";
             var profileId = target.ProfileId;
             var profileName = target.ProfileName;
+            int? languageProfileId = null;
             var language = Config.DownloadLanguage?.Trim();
             if (Config.SendProfileOverride && !string.IsNullOrEmpty(language) && target.ProfileId > 0)
             {
-                var lp = await _arr.EnsureLanguageProfileAsync(kind, target.ServerId, target.ProfileId, language, ct).ConfigureAwait(false);
+                var lp = await _arr.EnsureLanguageProfileAsync(
+                    kind,
+                    target.ServerId,
+                    target.ProfileId,
+                    language,
+                    Config.ConfigureIndexerMultiLanguages,
+                    ct).ConfigureAwait(false);
                 profileId = lp.ProfileId;
                 profileName = lp.ProfileName;
+                languageProfileId = lp.LanguageProfileId;
+
+                // If the series is already in Sonarr (e.g. requesting season 2), update its profile before Seerr triggers a search.
+                if (existingServiceId is >= 0 && existingArrId is > 0)
+                {
+                    try
+                    {
+                        await _arr.EnsureMediaProfileAsync(kind, existingServiceId.Value, existingArrId.Value, profileId, languageProfileId, ct).ConfigureAwait(false);
+                    }
+                    catch (SeerrException ex)
+                    {
+                        _logger.LogWarning("Seerr Bridge: couldn't sync {Kind} profile on existing item {ArrId}: {Message}", kind, existingArrId, ex.Message);
+                    }
+                }
             }
 
             // 4. Request it, attributed to the user's Seerr account (quotas, approvals and notifications apply).
-            var created = await SubmitRequestAsync(body, type, seerrUser, target, profileId, ct).ConfigureAwait(false);
+            var created = await SubmitRequestAsync(body, type, seerrUser, target, profileId, languageProfileId, ct).ConfigureAwait(false);
             _seerr.ClearCache();
 
             var requestStatus = SeerrClient.Int(created?["status"]) ?? 1; // 1 pending approval, 2 approved
+            if (requestStatus == 2 && Config.SendProfileOverride && !string.IsNullOrEmpty(language))
+            {
+                var createdServiceId = SeerrClient.Int(created?["media"]?["serviceId"]) ?? target.ServerId;
+                var createdArrId = SeerrClient.Int(created?["media"]?["externalServiceId"]);
+                if (createdArrId is > 0 && (createdArrId != existingArrId || createdServiceId != existingServiceId))
+                {
+                    try
+                    {
+                        await _arr.EnsureMediaProfileAsync(kind, createdServiceId, createdArrId.Value, profileId, languageProfileId, ct).ConfigureAwait(false);
+                    }
+                    catch (SeerrException ex)
+                    {
+                        _logger.LogDebug("Seerr Bridge: couldn't verify {Kind} profile on item {ArrId}: {Message}", kind, createdArrId, ex.Message);
+                    }
+                }
+            }
             var mediaStatus = SeerrClient.Int(created?["media"]?["status"]) ?? (requestStatus == 2 ? 3 : 2);
             _logger.LogInformation("Seerr Bridge: {User} requested {Type} {TmdbId} ({Profile})", username, type, tmdbId, profileName);
 
@@ -381,7 +422,7 @@ public class SeerrBridgeController : ControllerBase
     /// requests as themselves (it stays pending, as Seerr's rules say) and the API key owner then sets the profile on
     /// that pending request, so it is used once an admin approves it.
     /// </summary>
-    private async Task<JsonNode?> SubmitRequestAsync(JsonObject body, string type, int? seerrUser, ArrTarget target, int profileId, CancellationToken ct)
+    private async Task<JsonNode?> SubmitRequestAsync(JsonObject body, string type, int? seerrUser, ArrTarget target, int profileId, int? languageProfileId, CancellationToken ct)
     {
         if (!Config.SendProfileOverride)
         {
@@ -392,6 +433,11 @@ public class SeerrBridgeController : ControllerBase
         if (!string.IsNullOrEmpty(target.RootFolder))
         {
             overrides["rootFolder"] = target.RootFolder;
+        }
+
+        if (type == "tv" && languageProfileId is > 0)
+        {
+            overrides["languageProfileId"] = languageProfileId.Value;
         }
 
         void ApplyOverrides(JsonObject o)
@@ -499,12 +545,34 @@ public class SeerrBridgeController : ControllerBase
 
         try
         {
-            var lp = await _arr.EnsureLanguageProfileAsync(kind, target.ServerId, target.ProfileId, language, ct).ConfigureAwait(false);
-            return new { ok = true, error = (string?)null, profile = lp.ProfileName, disabled = false };
+            var lp = await _arr.EnsureLanguageProfileAsync(
+                kind,
+                target.ServerId,
+                target.ProfileId,
+                language,
+                Config.ConfigureIndexerMultiLanguages,
+                ct).ConfigureAwait(false);
+            return new
+            {
+                ok = true,
+                error = (string?)null,
+                profile = lp.ProfileName,
+                disabled = false,
+                indexersReady = lp.IndexersReady,
+                indexersTotal = lp.IndexersTotal,
+            };
         }
         catch (SeerrException ex)
         {
-            return new { ok = false, error = ex.Key is null ? ex.Message : L(ex.Key, ex.Args), profile = (string?)null, disabled = false };
+            return new
+            {
+                ok = false,
+                error = ex.Key is null ? ex.Message : L(ex.Key, ex.Args),
+                profile = (string?)null,
+                disabled = false,
+                indexersReady = 0,
+                indexersTotal = 0,
+            };
         }
     }
 
@@ -1011,9 +1079,17 @@ public class SeerrBridgeController : ControllerBase
             return new { ok = false, reason = "not-configured" };
         }
 
+        var profile = t.ProfileName;
+        var lang = Config.DownloadLanguage?.Trim();
+        if (Config.SendProfileOverride && !string.IsNullOrEmpty(lang) && !string.IsNullOrEmpty(profile)
+            && !profile.EndsWith($" · {lang}", StringComparison.OrdinalIgnoreCase))
+        {
+            profile = $"{profile} · {lang}";
+        }
+
         if (!t.FreeBytes.HasValue)
         {
-            return new { ok = true, profile = t.ProfileName };
+            return new { ok = true, profile };
         }
 
         var freeGb = t.FreeBytes.Value / Gb;
@@ -1021,7 +1097,7 @@ public class SeerrBridgeController : ControllerBase
         {
             ok = freeGb - requiredGb >= Config.ReserveFreeSpaceGb,
             freeGb = Math.Round(freeGb),
-            profile = t.ProfileName,
+            profile,
         };
     }
 

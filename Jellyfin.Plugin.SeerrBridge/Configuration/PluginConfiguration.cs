@@ -30,9 +30,13 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool SendProfileOverride { get; set; } = true;
 
     /// <summary>Gets or sets the audio language downloads must have: a Radarr/Sonarr language name ("French", "English",
-    /// "Original"...), or empty to use the quality profile as it is. When set, the plugin creates a custom format and a
-    /// copy of the quality profile requiring that language in Radarr and Sonarr, and requests use that copy.</summary>
-    public string DownloadLanguage { get; set; } = string.Empty;
+    /// "Original"...), or empty to use the quality profile as it is. Defaults to "French". When set, the plugin creates
+    /// custom formats and a copy of the quality profile requiring that language in Radarr and Sonarr, and requests use that copy.</summary>
+    public string DownloadLanguage { get; set; } = "French";
+
+    /// <summary>Gets or sets whether to automatically add <see cref="DownloadLanguage"/> to the Multi Languages setting
+    /// of Radarr/Sonarr indexers that have none configured, so MULTi releases are recognized as containing that language.</summary>
+    public bool ConfigureIndexerMultiLanguages { get; set; } = true;
 
     /// <summary>Gets or sets the free space (GB) that must remain on the download disk after a request.</summary>
     public double ReserveFreeSpaceGb { get; set; } = 50;

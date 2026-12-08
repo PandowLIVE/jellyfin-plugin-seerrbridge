@@ -52,7 +52,14 @@
                 <div class="selectContainer">
                     <label class="selectLabel" for="DownloadLanguage" data-i18n="language">Download language</label>
                     <select is="emby-select" id="DownloadLanguage"></select>
-                    <div class="fieldDescription" data-i18n="languageHelp">Only grab releases with this audio language (e.g. French: VF / MULTi releases). Seerr Bridge creates, in Radarr and Sonarr, a custom format for the language and a copy of the quality profile above that requires it (e.g. "HD-1080p · French"); your existing profiles are not changed. Click "Save &amp; test connection" to create them now.</div>
+                    <div class="fieldDescription" data-i18n="languageHelp">Only grab releases with this audio language (default: French — VF / VFF / MULTi, excluding VOSTFR/SUBFRENCH). Seerr Bridge creates, in Radarr and Sonarr, custom formats for the language and a copy of the quality profile above that requires it (e.g. "HD-1080p · French"); your existing profiles are not changed. Click "Save &amp; test connection" to create them now.</div>
+                </div>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label class="emby-checkbox-label">
+                        <input is="emby-checkbox" type="checkbox" id="ConfigureIndexerMultiLanguages" />
+                        <span data-i18n="multiIndexers">Configure indexers' Multi Languages automatically</span>
+                    </label>
+                    <div class="fieldDescription checkboxFieldDescription" data-i18n="multiIndexersHelp">Adds the download language to enabled Radarr/Sonarr indexers whose <b>Multi Languages</b> setting is empty, so MULTi releases are recognized as containing that language. Indexers with custom Multi Languages are left untouched.</div>
                 </div>
                 <div class="checkboxContainer checkboxContainer-withDescription">
                     <label class="emby-checkbox-label">
@@ -134,7 +141,7 @@
             }
             var nums = ['ReserveFreeSpaceGb', 'MovieSizeGb', 'EpisodeSizeGb'];
             var selects = ['MovieProfileId', 'TvProfileId'];
-            var bools = ['SendProfileOverride', 'TvFirstSeasonOnly', 'EnableHomeRows', 'EnablePersonalRecommendations', 'EnableSearch', 'EnableDetailRecommendations', 'EnableRequestsPage', 'AllowUnmappedUsers', 'InjectClientScript'];
+            var bools = ['ConfigureIndexerMultiLanguages', 'SendProfileOverride', 'TvFirstSeasonOnly', 'EnableHomeRows', 'EnablePersonalRecommendations', 'EnableSearch', 'EnableDetailRecommendations', 'EnableRequestsPage', 'AllowUnmappedUsers', 'InjectClientScript'];
 
             // ---- i18n: follows the Jellyfin display language; English for anything missing.
             var I18N = {
@@ -175,10 +182,13 @@
                     injectHelp: 'Ajoute le script Seerr Bridge et le lien Découvrir au client web lorsqu\'il est servi. Ne désactivez que si vous chargez /SeerrBridge/client.js vous-même. Redémarrez Jellyfin après modification.',
                     save: 'Enregistrer',
                     language: 'Langue de téléchargement',
-                    languageHelp: 'Ne récupérer que les versions avec cette langue audio (par ex. Français : versions VF / MULTi). Seerr Bridge crée, dans Radarr et Sonarr, un format personnalisé pour la langue et une copie du profil de qualité ci-dessus qui l\'exige (par ex. « HD-1080p · French ») ; vos profils existants ne sont pas modifiés. Cliquez sur « Enregistrer et tester la connexion » pour les créer maintenant.',
+                    languageHelp: 'Ne récupérer que les versions avec cette langue audio (par défaut : Français — VF / VFF / MULTi, hors VOSTFR/SUBFRENCH). Seerr Bridge crée, dans Radarr et Sonarr, des formats personnalisés pour la langue et une copie du profil de qualité ci-dessus qui l\'exige (par ex. « HD-1080p · French ») ; vos profils existants ne sont pas modifiés. Cliquez sur « Enregistrer et tester la connexion » pour les créer maintenant.',
+                    multiIndexers: 'Configurer automatiquement « Multi Languages » sur les indexeurs',
+                    multiIndexersHelp: 'Ajoute la langue de téléchargement aux indexeurs Radarr/Sonarr actifs dont le réglage <b>Multi Languages</b> est vide, afin que les versions MULTi soient reconnues dans cette langue. Les indexeurs déjà personnalisés ne sont pas modifiés.',
                     anyLanguage: 'Toutes les langues (profil inchangé)',
                     originalLanguage: 'Langue originale',
                     languageProfile: '{0} : les téléchargements utilisent « {1} »',
+                    indexersReady: ' ({0}/{1} indexeur(s) prêts pour MULTi)',
                     languageNeedsProfile: 'La langue de téléchargement nécessite « Envoyer le profil de qualité avec chaque demande ».',
                     autoDetect: 'Détection automatique',
                     currently: 'actuellement : {0}',
@@ -207,6 +217,7 @@
                     anyLanguage: 'Any language (profile unchanged)',
                     originalLanguage: 'Original language',
                     languageProfile: '{0}: downloads use "{1}"',
+                    indexersReady: ' ({0}/{1} indexer(s) ready for MULTi)',
                     languageNeedsProfile: 'The download language needs "Send quality profile with each request".'
                 }
             };
@@ -287,7 +298,9 @@
             function describeLanguage(name, x) {
                 if (!x) return null;
                 if (x.disabled) return '✗ ' + t('languageNeedsProfile');
-                return x.ok ? '✓ ' + t('languageProfile', name, x.profile) : '✗ ' + name + ' : ' + x.error;
+                if (!x.ok) return '✗ ' + name + ' : ' + x.error;
+                var idx = x.indexersTotal > 0 ? t('indexersReady', x.indexersReady, x.indexersTotal) : '';
+                return '✓ ' + t('languageProfile', name, x.profile) + idx;
             }
 
             function test() {
