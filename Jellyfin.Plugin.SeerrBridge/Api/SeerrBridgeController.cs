@@ -605,6 +605,44 @@ public class SeerrBridgeController : ControllerBase
         }
     }
 
+    /// <summary>Active download progress keyed by "{mediaType}:{tmdbId}" (lightweight, cached 10 s).</summary>
+    [HttpGet("Downloads")]
+    [Authorize]
+    public Task<IActionResult> ActiveDownloads(CancellationToken ct = default)
+    {
+        return Guard(async () =>
+        {
+            var data = await _seerr.GetAsync("request?take=50&filter=approved&sort=added&sortDirection=desc", TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+            var results = (data?["results"] as JsonArray ?? new JsonArray()).OfType<JsonObject>();
+            var map = new Dictionary<string, object>(StringComparer.Ordinal);
+            foreach (var r in results)
+            {
+                var media = r["media"];
+                var type = SeerrClient.Str(media?["mediaType"]) ?? SeerrClient.Str(r["type"]);
+                var tmdbId = SeerrClient.Int(media?["tmdbId"]) ?? 0;
+                if (string.IsNullOrEmpty(type) || tmdbId <= 0)
+                {
+                    continue;
+                }
+
+                var dls = (media?["downloadStatus"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().ToList();
+                if (dls.Count == 0)
+                {
+                    continue;
+                }
+
+                var mapped = dls.Select(MapDownload).ToList();
+                var key = $"{type}:{tmdbId}";
+                if (!map.ContainsKey(key))
+                {
+                    map[key] = mapped;
+                }
+            }
+
+            return Json(new { items = map });
+        });
+    }
+
     /// <summary>
     /// Latest requests with live download progress (from Radarr/Sonarr's queue, via Seerr).
     /// Users see their own requests; Jellyfin administrators can also see everyone's (scope=all).

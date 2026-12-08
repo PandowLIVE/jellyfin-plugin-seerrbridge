@@ -7,7 +7,7 @@
     'use strict';
 
     if (window.__seerrBridge) return;
-    window.__seerrBridge = { version: '1.10.1' };
+    window.__seerrBridge = { version: '1.11.0' };
 
     const S = { UNKNOWN: 1, PENDING: 2, PROCESSING: 3, PARTIAL: 4, AVAILABLE: 5, BLOCKED: 6, DELETED: 7 };
     const TICK_MS = 500;
@@ -16,6 +16,8 @@
     let cfg = null;
     let storage = null;
     let storageAt = 0;
+    let activeDownloads = {};
+    let downloadsAt = 0;
     const memo = new Map(); // url -> { at, promise }
     const search = { value: '', changedAt: 0 };
 
@@ -37,6 +39,7 @@
    specificity, so Jellyfin's real rules and any theme always win once loaded. */
 :where(.sb-hub-tabs) .emby-tab-button { box-sizing: border-box; background: transparent; box-shadow: none; border: 0; cursor: pointer; outline: none; width: auto; font-family: inherit; font-size: inherit; display: inline-block; vertical-align: middle; flex-shrink: 0; margin: 0; padding: 1.5em 1.5em; position: relative; height: auto; min-width: initial; line-height: 1.25; border-radius: 0; overflow: hidden; font-weight: 600; }
 :where(.sb-card .indicator, .sb-card .countIndicator, .sb-card .playedIndicator) { border-radius: 100em; display: flex; align-items: center; justify-content: center; width: 2em; height: 2em; color: #fff; }
+:where(.sb-card .sb-pct-indicator) { width: auto; min-width: 2em; padding: 0 .45em; font-size: .78em; font-weight: 700; }
 :where(.sb-card .indicatorIcon) { width: auto; height: auto; font-size: 1.6em; }
 :where(.sb-dl .sb-progress) { background: rgba(51,51,51,.8); }
 :where(.sb-dl .itemProgressBarForeground) { position: absolute; top: 0; bottom: 0; left: 0; }
@@ -292,6 +295,26 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
         return storage;
     }
 
+    async function refreshDownloads(force) {
+        if (!force && Date.now() - downloadsAt < 10e3) return activeDownloads;
+        try {
+            const data = await call('SeerrBridge/Downloads');
+            activeDownloads = (data && data.items) || {};
+            downloadsAt = Date.now();
+        } catch (e) {
+            /* keep previous snapshot */
+        }
+        return activeDownloads;
+    }
+
+    function downloadPercent(dls) {
+        if (!dls || !dls.length) return null;
+        const total = dls.reduce((a, d) => a + (d.size || 0), 0);
+        const left = dls.reduce((a, d) => a + (d.sizeLeft || 0), 0);
+        if (total <= 0) return null;
+        return Math.max(0, Math.min(100, Math.floor((1 - left / total) * 100)));
+    }
+
     function route() {
         const raw = (location.hash || '').replace(/^#!?\/?/, '');
         const qi = raw.indexOf('?');
@@ -320,7 +343,11 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
             return m.jellyfinId ? { label: t('play'), icon: 'play_arrow', primary: true } : { label: t('inLibrary'), icon: 'check', disabled: true };
         }
         if (m.status === S.PENDING) return { label: t('requested'), icon: 'schedule', disabled: true };
-        if (m.status === S.PROCESSING) return { label: t('downloading'), icon: 'hourglass_empty', disabled: true };
+        const dls = activeDownloads[key(m)];
+        const pct = downloadPercent(dls);
+        if (m.status === S.PROCESSING || (dls && dls.length)) {
+            return { label: pct != null ? t('downloading') + ' · ' + pct + '%' : t('downloading'), icon: 'file_download', disabled: true };
+        }
         if (m.status === S.BLOCKED) return { label: t('unavailable'), icon: 'block', disabled: true };
 
         const st = storage && storage[m.mediaType];
@@ -346,6 +373,11 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
     }
 
     function indicator(m) {
+        const dls = activeDownloads[key(m)];
+        const pct = downloadPercent(dls);
+        if (pct != null && m.status !== S.AVAILABLE) {
+            return h('div', { class: 'countIndicator indicator sb-pct-indicator', title: t('downloading') + ' · ' + pct + '%' }, pct + '%');
+        }
         const map = {
             [S.AVAILABLE]: ['playedIndicator', 'check', t('inYourLibrary')],
             [S.PARTIAL]: ['playedIndicator', 'check', t('partlyInLibrary')],
@@ -385,7 +417,6 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
         if (!e || !e.isTrusted) return;
         if (m.status === S.AVAILABLE && m.jellyfinId) return goToItem(m.jellyfinId);
         if (btn.disabled || btn.dataset.busy) return;
-        if (!confirm(t('confirmDownload', { title: m.title }))) return;
         btn.dataset.busy = '1';
         btn.disabled = true;
         try {
@@ -549,7 +580,7 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
         const drop = () => { section.dataset.sbDropped = '1'; section.remove(); };
 
         const note = (text) => list.replaceChildren(h('div', { class: 'sb-note' }, text));
-        Promise.all([loader(), refreshStorage()])
+        Promise.all([loader(), refreshStorage(), refreshDownloads()])
             .then(([data]) => {
                 let items = (data && data.results) || [];
                 if (opts.filter) items = items.filter(opts.filter);
@@ -569,10 +600,12 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
     // The popup behaves like Jellyfin's own dialogs: it adds a history entry (same URL) so the phone's / browser's
     // Back closes it, closes on the TV remote's Back (jellyfin-web's "back" command) and Escape, keeps the remote's
     // arrow navigation inside it (focuscontainer), locks the page scroll, and gives focus back to the card on close.
-    const modal = { el: null, opener: null, history: false, then: null };
+    const modal = { el: null, opener: null, history: false, then: null, timer: null };
 
     function removeModal() {
         if (!modal.el) return;
+        clearInterval(modal.timer);
+        modal.timer = null;
         modal.el.remove();
         modal.el = null;
         document.documentElement.classList.remove('sb-modal-open');
@@ -626,13 +659,22 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
         const buttons = h('div', { class: 'sb-buttons', 'data-sb': key(m) }, btn,
             cfg.publicUrl && !isTV() ? h('a', { class: 'emby-button raised button-alt sb-link-external', href: cfg.publicUrl + '/' + m.mediaType + '/' + m.id, target: '_blank', rel: 'noopener' },
                 icon('open_in_new'), h('span', null, t('openInSeerr'))) : null);
+        const dlSlot = h('div', { class: 'sb-modal-dl' });
+        const paintModalDl = () => {
+            const dls = activeDownloads[key(m)];
+            const block = dls && dls.length ? downloadBlock({ downloads: dls }) : null;
+            dlSlot.replaceChildren(...(block ? [block] : []));
+            if (btn.isConnected) paintButton(btn, m);
+        };
+        paintModalDl();
         const hero = h('div', { class: 'sb-hero', style: m.backdrop ? 'background-image:url("' + m.backdrop + '")' : null },
             h('div', { class: 'sb-hero-inner' },
                 card(m, { noOverlay: true, noFooter: true }),
-                h('div', null,
+                h('div', { style: 'flex:1 1 auto;min-width:0' },
                     h('h2', null, m.title),
                     h('div', { class: 'sb-meta' }, [m.year, m.mediaType === 'tv' ? t('series') : t('movie'), m.rating ? '★ ' + new Intl.NumberFormat(locale(), { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(m.rating) : null].filter(Boolean).join(' · ')),
-                    buttons)));
+                    buttons,
+                    dlSlot)));
         const body = h('div', { class: 'sb-body' },
             m.overview ? h('p', null, m.overview) : null,
             row(t('moreLikeThis'), () => bridge('Recommendations/' + m.mediaType + '/' + m.id, null, 30 * 60e3), { variant: 'details', quiet: true, limit: 20 }));
@@ -666,8 +708,16 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
         dialog.scrollTop = 0;
         // Focus Close rather than Download so pressing Enter to open a card can never accidentally trigger a download.
         try { closeBtn.focus({ preventScroll: true }); } catch (e) { closeBtn.focus(); }
-        // Refresh live disk space when opening the details modal so the Download button reflects current free space.
+        // Refresh live disk space and active download progress when opening the details modal.
         refreshStorage(true).then(() => { if (btn.isConnected) paintButton(btn, m); });
+        refreshDownloads(true).then(() => { if (dlSlot.isConnected) { paintModalDl(); syncMedia(m); } });
+        clearInterval(modal.timer);
+        modal.timer = setInterval(() => {
+            if (!dlSlot.isConnected) { clearInterval(modal.timer); modal.timer = null; return; }
+            if (document.visibilityState === 'visible') {
+                refreshDownloads(true).then(() => { if (dlSlot.isConnected) { paintModalDl(); syncMedia(m); } });
+            }
+        }, 10e3);
     }
 
     // ------------------------------------------------------------------ personal seeds
@@ -932,7 +982,7 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
                 h('h2', { class: 'sectionTitle sectionTitle-cards padded-left padded-right' }, t('resultsFor', { q })),
                 grid, h('div', { class: 'padded-left padded-right' }, more)));
             let page = 1;
-            const load = (first) => Promise.all([bridge('Search', { query: q, page }, 2 * 60e3), refreshStorage()]).then(([data]) => {
+            const load = (first) => Promise.all([bridge('Search', { query: q, page }, 2 * 60e3), refreshStorage(), refreshDownloads()]).then(([data]) => {
                 if (my !== seq) return;
                 const items = (data && data.results) || [];
                 const cards = items.map((m, index) => card(m, { index, shape: 'portrait' }));
@@ -955,7 +1005,10 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
         if (r.status === 3) return [t('declined'), 'block', 'declined'];
         if (r.status === 4) return [t('failed'), 'error_outline', 'failed'];
         if (r.mediaStatus === S.AVAILABLE) return [t('available'), 'check', 'available'];
-        if (r.downloads.length) return [t('downloading'), 'file_download', 'downloading'];
+        if (r.downloads.length) {
+            const pct = downloadPercent(r.downloads);
+            return [pct != null ? t('downloading') + ' · ' + pct + '%' : t('downloading'), 'file_download', 'downloading'];
+        }
         if (r.status === 1) return [t('waitingApproval'), 'schedule', 'pending'];
         if (r.mediaStatus === S.PARTIAL) return [t('partiallyAvailable'), 'check', 'partial'];
         if (r.status === 5) return [t('completed'), 'check', 'completed'];
@@ -1003,7 +1056,9 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
     });
 
     function seasonRow(r, s, storageInfo, reload) {
-        const [label, ic] = SEASON_STATES()[s.state] || [s.state, 'help_outline'];
+        let [label, ic] = SEASON_STATES()[s.state] || [s.state, 'help_outline'];
+        const spct = downloadPercent(s.downloads);
+        if (s.state === 'downloading' && spct != null) label += ' · ' + spct + '%';
         const who = !s.mine && s.requestedBy && s.state !== 'missing' ? ' · ' + t('requestedBy', { name: s.requestedBy }) : '';
         const actions = h('div', { class: 'sb-season-actions' });
 
@@ -1015,7 +1070,6 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
                 'aria-label': t('downloadSeasonAria', { n: s.number }),
                 onclick: async (e) => {
                     if (!e || !e.isTrusted) return;
-                    if (!confirm(t('confirmDownloadSeason', { n: s.number, title: r.title }))) return;
                     const btn = e.currentTarget;
                     btn.disabled = true;
                     try {
