@@ -7,7 +7,7 @@
     'use strict';
 
     if (window.__seerrBridge) return;
-    window.__seerrBridge = { version: '1.11.0' };
+    window.__seerrBridge = { version: '1.12.0' };
 
     const S = { UNKNOWN: 1, PENDING: 2, PROCESSING: 3, PARTIAL: 4, AVAILABLE: 5, BLOCKED: 6, DELETED: 7 };
     const TICK_MS = 500;
@@ -62,26 +62,40 @@
 .sb-req-state { display: flex; align-items: center; gap: .35em; margin-top: .3em; }
 .sb-req-state .material-icons { font-size: 1.1em; }
 .sb-dl { margin-top: .5em; max-width: 40em; }
-.sb-dl .sb-progress { position: relative; height: .35em; border-radius: .2em; overflow: hidden; }
-.sb-dl .sb-progress .itemProgressBarForeground { height: 100%; }
-.sb-dl-facts { margin-top: .35em; }
+.sb-dl-card { margin-top: .65em; padding: .65em .85em; border-radius: var(--atv-r-md, 14px); background: var(--atv-surface-2, rgba(255,255,255,.06)); border: 1px solid var(--atv-separator, rgba(255,255,255,.1)); }
+.sb-dl .sb-progress { position: relative; height: .4em; border-radius: 999px; overflow: hidden; }
+.sb-dl .sb-progress .itemProgressBarForeground { height: 100%; background: var(--atv-accent, #0A84FF); }
+.sb-dl-facts { margin-top: .4em; font-variant-numeric: tabular-nums; }
 .sb-req-actions { display: flex; align-items: center; flex: 0 0 auto; }
-.sb-seasons { margin-top: .8em; border-top: 1px solid rgba(128,128,128,.25); }
-.sb-season { display: flex; align-items: center; gap: 1em; padding: .55em 0; border-bottom: 1px solid rgba(128,128,128,.15); }
+.sb-summary-bar { display: flex; flex-wrap: wrap; gap: .45em; margin: .1em 0 1em; }
+.sb-summary-pill { display: inline-flex; align-items: center; gap: .35em; padding: .32em .75em; border-radius: 999px; background: var(--atv-surface-1, #16161A); border: 1px solid var(--atv-separator, rgba(255,255,255,.1)); font-size: .86em; font-weight: 500; color: var(--atv-label-secondary, #AEAEB2); font-variant-numeric: tabular-nums; }
+.sb-summary-pill.warn { color: #FFD07B; border-color: rgba(255, 159, 10, .35); background: rgba(255, 159, 10, .12); }
+.sb-summary-pill.active { color: #82C4FF; border-color: rgba(10, 132, 255, .38); background: rgba(10, 132, 255, .14); }
+.sb-tab-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 1.35em; height: 1.35em; padding: 0 .38em; margin-left: .4em; border-radius: 999px; background: var(--atv-accent, #0A84FF); color: #fff; font-size: .75em; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sb-seasons { margin-top: .8em; border-top: 1px solid var(--atv-separator, rgba(128,128,128,.25)); }
+.sb-modal-seasons { margin: .5em 0 1.25em; }
+.sb-modal-seasons h3 { margin: 0 0 .55em; font-size: 1.08em; font-weight: 700; }
+.sb-modal-seasons .sb-seasons { margin-top: 0; border-top: none; background: var(--atv-surface-1, #16161A); border: 1px solid var(--atv-separator, rgba(255,255,255,.09)); border-radius: var(--atv-r-lg, 18px); padding: .25em 1em; }
+.sb-season { display: flex; align-items: center; gap: 1em; padding: .65em 0; border-bottom: 1px solid var(--atv-separator, rgba(128,128,128,.15)); }
+.sb-season:last-child { border-bottom: none; }
 .sb-season-main { flex: 1 1 auto; min-width: 0; }
 .sb-season .sb-req-state { margin-top: .15em; }
 .sb-season .sb-dl { margin-top: .35em; }
 .sb-season-actions { display: flex; align-items: center; flex: 0 0 auto; }
 html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
-.sb-modal { position: fixed; inset: 0; z-index: 1100; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.6); }
-.sb-modal .sb-dialog { position: relative; width: min(960px, 94vw); max-height: 90vh; max-height: 90dvh; margin: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.sb-modal { position: fixed; inset: 0; z-index: 1100; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.68); }
+.sb-modal .sb-dialog { position: relative; width: min(960px, 94vw); max-height: 90vh; max-height: 90dvh; margin: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; background: var(--atv-bg-elevated, #141418); border-radius: var(--atv-r-xl, 24px); border: 1px solid var(--atv-glass-border, rgba(255,255,255,.14)); }
 .sb-modal-tv .sb-dialog { width: min(1500px, 88vw); }
+.sb-sheet-grabber { display: none; width: 38px; height: 5px; border-radius: 999px; background: rgba(255,255,255,.32); margin: 10px auto 0; }
 .sb-hero { position: relative; background: center / cover no-repeat; }
-.sb-hero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.25), rgba(0,0,0,.85)); }
+.sb-hero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(20,20,24,.22), rgba(20,20,24,.88)); }
 .sb-hero-inner { position: relative; z-index: 1; display: flex; gap: 1.5em; align-items: flex-end; padding: 2.5em 2em 1.2em; color: #fff; }
 .sb-hero-inner .card { width: 150px; flex: 0 0 auto; margin: 0; }
-.sb-hero h2 { margin: 0 0 .2em; font-size: 1.8em; }
-.sb-hero .sb-meta { opacity: .8; margin-bottom: 1em; }
+.sb-hero h2 { margin: 0 0 .3em; font-size: 1.8em; }
+.sb-meta-pills { display: flex; flex-wrap: wrap; align-items: center; gap: .45em; margin-bottom: 1em; }
+.sb-meta-pill { display: inline-flex; align-items: center; gap: .25em; padding: .24em .65em; border-radius: 999px; background: rgba(255,255,255,.11); border: 1px solid rgba(255,255,255,.14); font-size: .84em; font-weight: 600; color: var(--atv-label-secondary, #D1D1D6); font-variant-numeric: tabular-nums; }
+.sb-meta-pill .material-icons { font-size: 1em; color: var(--atv-amber, #FF9F0A); }
+.sb-hero .sb-meta { opacity: .85; margin-bottom: 1em; }
 .sb-hero .sb-buttons { display: flex; flex-wrap: wrap; gap: .5em; }
 .sb-hero .sb-buttons .emby-button { margin: 0; }
 .sb-body { padding: 0 2em 1em; }
@@ -93,6 +107,7 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
 @media (max-width: 600px), (max-height: 500px) and (max-width: 950px) {
   .sb-modal { align-items: stretch; }
   .sb-modal .sb-dialog { width: 100vw; max-width: none; height: 100%; max-height: none; border-radius: 0; }
+  .sb-sheet-grabber { display: block; position: relative; z-index: 3; }
   .sb-close { top: calc(.5em + env(safe-area-inset-top, 0px)); right: calc(.5em + env(safe-area-inset-right, 0px)); }
   .sb-body { padding: 0 1em calc(1em + env(safe-area-inset-bottom, 0px)); }
 }
@@ -149,6 +164,8 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
             confirmDeleteSeries: 'Delete your request for “{title}” ({what})?\n\nThe episode files of these seasons will be permanently removed from the server, and any download in progress is cancelled. Other seasons are kept.',
             loading: 'Loading…', showMore: 'Show more', latestRequests: 'Latest requests', mine: 'Mine', everyone: 'Everyone',
             moviesDisk: 'Movies disk: {gb} free', seriesDisk: 'Series disk: {gb} free',
+            moviesDiskFull: 'Movies disk: full', seriesDiskFull: 'Series disk: full',
+            showAllRequests: "Show everyone's requests",
             downloadingCount: { one: '{count} downloading', other: '{count} downloading' }, atSpeed: ' at {speed}',
             nothingDownloading: 'Nothing downloading right now', notLinked: 'Your Jellyfin account is not linked to Seerr yet.',
             noRequests: 'No requests yet — find something in Discover.', seerrError: 'Seerr: {msg}',
@@ -185,6 +202,8 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
             confirmDeleteSeries: 'Supprimer votre demande pour « {title} » ({what}) ?\n\nLes fichiers d\'épisodes de ces saisons seront définitivement supprimés du serveur, et tout téléchargement en cours sera annulé. Les autres saisons sont conservées.',
             loading: 'Chargement…', showMore: 'Afficher plus', latestRequests: 'Dernières demandes', mine: 'Les miennes', everyone: 'Tout le monde',
             moviesDisk: 'Disque films : {gb} libres', seriesDisk: 'Disque séries : {gb} libres',
+            moviesDiskFull: 'Disque films : plein', seriesDiskFull: 'Disque séries : plein',
+            showAllRequests: 'Voir toutes les demandes',
             downloadingCount: { one: '{count} en téléchargement', other: '{count} en téléchargement' }, atSpeed: ' à {speed}',
             nothingDownloading: 'Aucun téléchargement en cours', notLinked: 'Votre compte Jellyfin n\'est pas encore lié à Seerr.',
             noRequests: 'Aucune demande pour l\'instant — trouvez quelque chose dans Découvrir.', seerrError: 'Seerr : {msg}',
@@ -663,20 +682,41 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
         const paintModalDl = () => {
             const dls = activeDownloads[key(m)];
             const block = dls && dls.length ? downloadBlock({ downloads: dls }) : null;
-            dlSlot.replaceChildren(...(block ? [block] : []));
+            dlSlot.replaceChildren(...(block ? [h('div', { class: 'sb-dl-card' }, block)] : []));
             if (btn.isConnected) paintButton(btn, m);
         };
         paintModalDl();
+        const metaPills = h('div', { class: 'sb-meta-pills' },
+            m.year ? h('span', { class: 'sb-meta-pill' }, String(m.year)) : null,
+            h('span', { class: 'sb-meta-pill' }, m.mediaType === 'tv' ? t('series') : t('movie')),
+            m.rating ? h('span', { class: 'sb-meta-pill' }, icon('star'), h('span', null, new Intl.NumberFormat(locale(), { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(m.rating))) : null);
         const hero = h('div', { class: 'sb-hero', style: m.backdrop ? 'background-image:url("' + m.backdrop + '")' : null },
+            h('div', { class: 'sb-sheet-grabber', 'aria-hidden': 'true' }),
             h('div', { class: 'sb-hero-inner' },
                 card(m, { noOverlay: true, noFooter: true }),
                 h('div', { style: 'flex:1 1 auto;min-width:0' },
                     h('h2', null, m.title),
-                    h('div', { class: 'sb-meta' }, [m.year, m.mediaType === 'tv' ? t('series') : t('movie'), m.rating ? '★ ' + new Intl.NumberFormat(locale(), { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(m.rating) : null].filter(Boolean).join(' · ')),
+                    metaPills,
                     buttons,
                     dlSlot)));
+        let modalSeasonsBox = null;
+        if (m.mediaType === 'tv') {
+            const seasonsList = h('div', { class: 'sb-seasons' });
+            const reloadModalSeasons = () => {
+                hub.seasonCache.delete(m.id);
+                loadSeasons({ tmdbId: m.id, title: m.title }, seasonsList, () => {
+                    reloadModalSeasons();
+                    refreshDownloads(true).then(() => { if (dlSlot.isConnected) { paintModalDl(); syncMedia(m); } });
+                });
+            };
+            loadSeasons({ tmdbId: m.id, title: m.title }, seasonsList, reloadModalSeasons);
+            modalSeasonsBox = h('div', { class: 'sb-modal-seasons' },
+                h('h3', null, t('seasons')),
+                seasonsList);
+        }
         const body = h('div', { class: 'sb-body' },
             m.overview ? h('p', null, m.overview) : null,
+            modalSeasonsBox,
             row(t('moreLikeThis'), () => bridge('Recommendations/' + m.mediaType + '/' + m.id, null, 30 * 60e3), { variant: 'details', quiet: true, limit: 20 }));
         const closeBtn = h('button', { class: 'paper-icon-button-light sb-close', type: 'button', 'aria-label': t('close'), title: t('close'), onclick: () => closeModal() }, icon('close'));
         const dialog = h('div', { class: 'dialog sb-dialog focuscontainer', role: 'dialog', 'aria-modal': 'true', 'aria-label': m.title },
@@ -826,6 +866,12 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
         const st = pageState.get(page);
         if (st) st.sections.forEach((s) => s.remove());
         pageState.delete(page);
+        [...page.children].forEach((c) => {
+            if (c.dataset && c.dataset.sbHidden && !c.classList.contains('bg-page')) {
+                c.classList.remove('hide');
+                delete c.dataset.sbHidden;
+            }
+        });
     }
 
     /** True when Jellyfin re-rendered the area and wiped sections we didn't remove ourselves. */
@@ -890,7 +936,7 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
     // with header, back button and theming. On #/seerr we hide its message and render our content inside it.
 
     const HUB_ROUTE = 'seerr';
-    const hub = { timer: null, query: sessionStorage.getItem('sb-hub-q') || '', scope: 'mine', take: 20, expanded: new Set(), seasonCache: new Map() };
+    const hub = { timer: null, query: sessionStorage.getItem('sb-hub-q') || '', scope: 'mine', scopeUserChosen: false, take: 20, expanded: new Set(), seasonCache: new Map() };
 
     function fmtBytes(n) {
         if (n == null) return '';
@@ -937,13 +983,14 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
     }
 
     function hubTabs(active) {
-        const tab = (id, label) => h('button', {
+        const dlCount = Object.keys(activeDownloads || {}).length;
+        const tab = (id, label, badge) => h('button', {
             type: 'button',
             class: 'emby-tab-button emby-button' + (isTV() ? ' show-focus' : '') + (active === id ? ' emby-tab-button-active' : ''),
             onclick: () => { location.hash = '#/' + HUB_ROUTE + '?tab=' + id; },
-        }, h('div', { class: 'emby-button-foreground' }, label));
+        }, h('div', { class: 'emby-button-foreground' }, label, badge > 0 ? h('span', { class: 'sb-tab-badge' }, String(badge)) : null));
         return h('div', { class: 'sb-hub-tabs padded-left padded-right' },
-            h('div', { class: 'emby-tabs-slider' }, tab('discover', t('discover')), tab('requests', t('requests'))));
+            h('div', { class: 'emby-tabs-slider' }, tab('discover', t('discover'), 0), tab('requests', t('requests'), dlCount)));
     }
 
     // ---- Discover tab: search bar + results grid, or discovery rows when the search is empty
@@ -1257,24 +1304,48 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
                 const focusReq = focus && focus.closest('[data-sb-request]');
                 const focusAct = focus && (focus.dataset.sbAct || (focus.closest('[data-sb-act]') || {}).dataset?.sbAct);
                 const focusScope = focus && focus.closest('.sb-req-scope') ? focus.dataset.sbScope : null;
+                if (!data.linked && data.canSeeAll && !hub.scopeUserChosen && hub.scope === 'mine') {
+                    hub.scope = 'all';
+                    busy = false;
+                    load({ force: true });
+                    return;
+                }
                 const items = data.items || [];
                 if (data.canSeeAll) {
                     const opt = (id, label) => h('button', {
                         type: 'button', class: 'emby-button ' + (hub.scope === id ? 'raised button-submit' : 'button-flat'), 'data-sb-scope': id,
-                        onclick: () => { hub.scope = id; hub.take = 20; load({ force: true }); },
+                        onclick: () => { hub.scope = id; hub.scopeUserChosen = true; hub.take = 20; load({ force: true }); },
                     }, h('span', null, label));
                     scope.replaceChildren(opt('mine', t('mine')), opt('all', t('everyone')));
                 }
                 const active = items.filter((r) => r.downloads.length);
                 const speed = active.reduce((a, r) => a + r.downloads.reduce((b, d) => b + (d.speedBps || 0), 0), 0);
                 const st = data.storage || {};
-                const free = [st.movie && st.movie.freeGb != null ? t('moviesDisk', { gb: fmtBytes(st.movie.freeGb * 1e9) }) : null,
-                    st.tv && st.tv.freeGb != null && (!st.movie || st.tv.freeGb !== st.movie.freeGb) ? t('seriesDisk', { gb: fmtBytes(st.tv.freeGb * 1e9) }) : null];
-                summary.replaceChildren(h('span', null, [
-                    active.length ? t('downloadingCount', { count: active.length }) + (speed ? t('atSpeed', { speed: fmtSpeed(speed) }) : '') : t('nothingDownloading'),
-                    ...free].filter(Boolean).join(' · ')));
+                const pills = [
+                    h('span', { class: 'sb-summary-pill' + (active.length ? ' active' : '') },
+                        icon(active.length ? 'downloading' : 'check_circle_outline'),
+                        h('span', null, active.length ? t('downloadingCount', { count: active.length }) + (speed ? t('atSpeed', { speed: fmtSpeed(speed) }) : '') : t('nothingDownloading'))),
+                ];
+                if (st.movie && st.movie.freeGb != null) {
+                    const mFull = st.movie.ok === false || st.movie.freeGb <= 0;
+                    pills.push(h('span', { class: 'sb-summary-pill' + (mFull ? ' warn' : '') },
+                        icon('movie'),
+                        h('span', null, mFull ? t('moviesDiskFull') : t('moviesDisk', { gb: fmtBytes(st.movie.freeGb * 1e9) }))));
+                }
+                if (st.tv && st.tv.freeGb != null && (!st.movie || st.tv.freeGb !== st.movie.freeGb)) {
+                    const tFull = st.tv.ok === false || st.tv.freeGb <= 0;
+                    pills.push(h('span', { class: 'sb-summary-pill' + (tFull ? ' warn' : '') },
+                        icon('tv'),
+                        h('span', null, tFull ? t('seriesDiskFull') : t('seriesDisk', { gb: fmtBytes(st.tv.freeGb * 1e9) }))));
+                }
+                summary.replaceChildren(h('div', { class: 'sb-summary-bar' }, ...pills));
                 if (!data.linked && hub.scope !== 'all') {
-                    list.replaceChildren(h('div', { class: 'sb-note' }, t('notLinked')));
+                    list.replaceChildren(h('div', { class: 'sb-note' },
+                        h('span', null, t('notLinked')),
+                        data.canSeeAll ? h('button', {
+                            type: 'button', class: 'emby-button raised', style: 'margin-left:1em;',
+                            onclick: () => { hub.scope = 'all'; hub.scopeUserChosen = true; load({ force: true }); },
+                        }, t('showAllRequests')) : null));
                 } else if (!items.length) {
                     list.replaceChildren(h('div', { class: 'sb-note' }, t('noRequests')));
                 } else {
