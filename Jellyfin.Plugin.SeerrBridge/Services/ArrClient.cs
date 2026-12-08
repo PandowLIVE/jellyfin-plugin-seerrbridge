@@ -49,6 +49,7 @@ public sealed class ArrClient
     private const int FrenchVffBonus = 25;
 
     private const string VostfrRegex = @"\b(VOSTFR|SUBFRENCH|SUB\.?FR)\b";
+    private const string FrenchReleaseRegex = @"\b(FRENCH|TRUEFRENCH|VFF|VFQ|VFI|VF2|VFB|VF|MULTi)\b";
     private const string MultiRegex = @"\bMULTi\b";
     private const string VffRegex = @"\b(VFF|TRUEFRENCH|FRENCH)\b";
     private const string NonVffFrenchRegex = @"\b(VFQ|VFB|VFI|VOSTFR|SUBFRENCH|SUB\.?FR)\b";
@@ -145,9 +146,17 @@ public sealed class ArrClient
             var bonusFormats = new List<(int Id, string Name, int Score)>();
             if (isFrench)
             {
+                // Matches French/MULTi release titles even on Prowlarr-managed or unconfigured indexers where Radarr/Sonarr
+                // hasn't tagged MULTi as French yet — scored +LanguageScore so either LanguageSpecification OR title tag passes.
+                var releaseName = "Seerr Bridge · French Release";
+                var releaseSpecs = new JsonArray(
+                    TitleSpec("French / MULTi", FrenchReleaseRegex, negate: false, required: true),
+                    TitleSpec("Not VOSTFR / SUBFRENCH", VostfrRegex, negate: true, required: true));
+                var releaseId = await UpsertCustomFormatAsync(kind, conn, formats, releaseName, releaseSpecs, ct).ConfigureAwait(false);
+                bonusFormats.Add((releaseId, releaseName, LanguageScore));
+
                 var multiName = "Seerr Bridge · MULTi";
                 var multiSpecs = new JsonArray(
-                    LanguageSpec(langName, langId),
                     TitleSpec("MULTi", MultiRegex, negate: false, required: true),
                     TitleSpec("Not VOSTFR / SUBFRENCH", VostfrRegex, negate: true, required: true));
                 var multiId = await UpsertCustomFormatAsync(kind, conn, formats, multiName, multiSpecs, ct).ConfigureAwait(false);
@@ -155,7 +164,6 @@ public sealed class ArrClient
 
                 var vffName = "Seerr Bridge · VFF";
                 var vffSpecs = new JsonArray(
-                    LanguageSpec(langName, langId),
                     TitleSpec("VFF / TRUEFRENCH / FRENCH", VffRegex, negate: false, required: true),
                     TitleSpec("Not VFQ / VFB / VFI / VOSTFR", NonVffFrenchRegex, negate: true, required: true));
                 var vffId = await UpsertCustomFormatAsync(kind, conn, formats, vffName, vffSpecs, ct).ConfigureAwait(false);
@@ -224,8 +232,10 @@ public sealed class ArrClient
             desired["upgradeAllowed"] = false;
             if (desired.ContainsKey("language"))
             {
-                // Radarr: also enforce the language natively on the quality profile (accepts both VF and MULTi containing this language).
-                desired["language"] = new JsonObject { ["id"] = langId, ["name"] = langName };
+                // Radarr: keep the profile's own language as Any (-1) so it doesn't reject MULTi releases before the custom formats
+                // evaluate them (e.g. on Prowlarr-managed indexers where Multi Languages isn't set).
+                var any = languages.FirstOrDefault(l => SeerrClient.Int(l["id"]) == -1);
+                desired["language"] = new JsonObject { ["id"] = -1, ["name"] = SeerrClient.Str(any?["name"]) ?? "Any" };
             }
 
             JsonNode? saved;
@@ -517,7 +527,7 @@ public sealed class ArrClient
                 continue;
             }
 
-            if (!configure || current.Count > 0)
+            if (!configure)
             {
                 continue;
             }
@@ -528,7 +538,8 @@ public sealed class ArrClient
                 continue;
             }
 
-            field["value"] = new JsonArray(langId);
+            current.Add(langId);
+            field["value"] = new JsonArray(current.Distinct().Select(v => (JsonNode)v).ToArray());
             try
             {
                 await SendAsync(kind, conn, HttpMethod.Put, $"indexer/{id}?forceSave=true", idx, ct).ConfigureAwait(false);
