@@ -7,7 +7,7 @@
     'use strict';
 
     if (window.__seerrBridge) return;
-    window.__seerrBridge = { version: '1.8.0' };
+    window.__seerrBridge = { version: '1.10.0' };
 
     const S = { UNKNOWN: 1, PENDING: 2, PROCESSING: 3, PARTIAL: 4, AVAILABLE: 5, BLOCKED: 6, DELETED: 7 };
     const TICK_MS = 500;
@@ -118,6 +118,8 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
         en: {
             play: 'Play', inLibrary: 'In library', requested: 'Requested', downloading: 'Downloading', unavailable: 'Unavailable',
             noArrServer: 'No {arr} server in Seerr', noSpace: 'Not enough free space', noSpaceLeft: 'Not enough free space ({gb} left)',
+            spaceUnknown: 'Free space could not be checked', storageUnknown: 'Storage unknown',
+            confirmDownload: 'Start downloading “{title}”?', confirmDownloadSeason: 'Start downloading season {n} of “{title}”?',
             storageFull: 'Storage full', dlNextSeason: 'Download next season · 1080p', dlSeason1: 'Download season 1 · 1080p',
             getRest: 'Get the rest in 1080p', download1080: 'Download 1080p', qualityProfile: 'Quality profile: {name}',
             inYourLibrary: 'In your library', partlyInLibrary: 'Partly in your library', requestFailed: 'Request failed',
@@ -152,6 +154,8 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
         fr: {
             play: 'Lire', inLibrary: 'Dans la bibliothèque', requested: 'Demandé', downloading: 'En téléchargement', unavailable: 'Indisponible',
             noArrServer: 'Aucun serveur {arr} dans Seerr', noSpace: 'Espace disque insuffisant', noSpaceLeft: 'Espace disque insuffisant ({gb} restants)',
+            spaceUnknown: 'Impossible de vérifier l\'espace libre', storageUnknown: 'Stockage inconnu',
+            confirmDownload: 'Lancer le téléchargement de « {title} » ?', confirmDownloadSeason: 'Lancer le téléchargement de la saison {n} de « {title} » ?',
             storageFull: 'Stockage plein', dlNextSeason: 'Télécharger la saison suivante · 1080p', dlSeason1: 'Télécharger la saison 1 · 1080p',
             getRest: 'Télécharger le reste en 1080p', download1080: 'Télécharger en 1080p', qualityProfile: 'Profil de qualité : {name}',
             inYourLibrary: 'Dans votre bibliothèque', partlyInLibrary: 'En partie dans votre bibliothèque', requestFailed: 'La demande a échoué',
@@ -246,12 +250,15 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
 
     function api() { return window.ApiClient; }
 
-    async function call(path, query, method) {
+    async function call(path, query, method, extraHeaders) {
         const client = api();
         const url = client.getUrl(path, query);
+        const headers = Object.assign(
+            { Authorization: 'MediaBrowser Token="' + client.accessToken() + '"', Accept: 'application/json', 'X-SeerrBridge-Lang': locale() },
+            extraHeaders || {});
         const res = await fetch(url, {
             method: method || 'GET',
-            headers: { Authorization: 'MediaBrowser Token="' + client.accessToken() + '"', Accept: 'application/json', 'X-SeerrBridge-Lang': locale() },
+            headers,
         });
         let data = null;
         try { data = await res.json(); } catch (e) { /* empty body */ }
@@ -317,11 +324,16 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
         if (m.status === S.BLOCKED) return { label: t('unavailable'), icon: 'block', disabled: true };
 
         const st = storage && storage[m.mediaType];
-        if (st && !st.ok) {
+        if (!st) {
+            return { label: t('storageUnknown'), icon: 'block', disabled: true, title: t('spaceUnknown') };
+        }
+        if (!st.ok) {
             const why = st.reason === 'not-configured'
                 ? t('noArrServer', { arr: m.mediaType === 'movie' ? 'Radarr' : 'Sonarr' })
-                : (st.freeGb != null ? t('noSpaceLeft', { gb: fmtBytes(st.freeGb * 1e9) }) : t('noSpace'));
-            return { label: t('storageFull'), icon: 'block', disabled: true, title: why };
+                : st.reason === 'space-unknown'
+                    ? t('spaceUnknown')
+                    : (st.freeGb != null ? t('noSpaceLeft', { gb: fmtBytes(st.freeGb * 1e9) }) : t('noSpace'));
+            return { label: st.reason === 'space-unknown' ? t('storageUnknown') : t('storageFull'), icon: 'block', disabled: true, title: why };
         }
         return {
             label: m.mediaType === 'tv' && cfg.tvFirstSeasonOnly
@@ -369,19 +381,21 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
         });
     }
 
-    async function onAction(m, btn) {
+    async function onAction(m, btn, e) {
+        if (!e || !e.isTrusted) return;
         if (m.status === S.AVAILABLE && m.jellyfinId) return goToItem(m.jellyfinId);
         if (btn.disabled || btn.dataset.busy) return;
+        if (!confirm(t('confirmDownload', { title: m.title }))) return;
         btn.dataset.busy = '1';
         btn.disabled = true;
         try {
-            const res = await call('SeerrBridge/Request', { mediaType: m.mediaType, tmdbId: m.id }, 'POST');
+            const res = await call('SeerrBridge/Request', { mediaType: m.mediaType, tmdbId: m.id }, 'POST', { 'X-SeerrBridge-User-Action': '1' });
             m.status = res.mediaStatus || (res.requestStatus === 2 ? S.PROCESSING : S.PENDING);
             toast('“' + m.title + '” — ' + (res.message || t('requestedFallback')));
             memo.clear();
-        } catch (e) {
-            toast(e.message || t('requestFailed'), 'err');
-            if (e.status === 507) await refreshStorage(true);
+        } catch (err) {
+            toast(err.message || t('requestFailed'), 'err');
+            if (err.status === 507) await refreshStorage(true);
         } finally {
             delete btn.dataset.busy;
             syncMedia(m);
@@ -394,7 +408,7 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
             ? h('button', { type: 'button', class: 'sb-action cardOverlayButton cardOverlayButton-hover cardOverlayFab-primary paper-icon-button-light', 'data-kind': 'icon' })
             : h('button', { type: 'button', class: 'sb-action emby-button raised', 'data-kind': 'text' });
         paintButton(btn, m);
-        btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onAction(m, btn); });
+        btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onAction(m, btn, e); });
         return btn;
     }
 
@@ -428,13 +442,10 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
     function card(m, opts) {
         opts = opts || {};
         const shape = opts.shape || 'overflowPortrait';
-        // Like jellyfin-web's cardBuilder: on TV a card is a <button> with focus styling (reachable with the remote's
-        // arrows) and no hover overlay; on touch screens there is no hover overlay either (an invisible download
-        // button in the middle of the poster would catch taps), so tapping opens the popup with the real buttons.
+        // Clicking a card always opens the details popup (no hover instant-download button that could be clicked by mistake).
         const tv = isTV() && !opts.noOverlay;
-        const overlay = !opts.noOverlay && isHoverLayout();
         const attrs = {
-            class: 'card ' + shape + 'Card' + (overlay ? ' card-hoverable' : '') + (tv ? ' show-focus show-animation' : '') + ' card-withuserdata sb-card',
+            class: 'card ' + shape + 'Card' + (tv ? ' show-focus show-animation' : '') + ' card-withuserdata sb-card',
             'data-index': opts.index != null ? opts.index : 0,
             'data-prefix': '',
             'data-sb': key(m),
@@ -455,8 +466,7 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
             h('div', { class: 'cardBox cardBox-bottompadded' },
                 h('div', { class: 'cardScalable' },
                     h('div', { class: 'cardPadder cardPadder-' + shape }),
-                    cardImage(m),
-                    overlay ? h('div', { class: 'cardOverlayContainer' }, actionButton(m, 'icon')) : null),
+                    cardImage(m)),
                 opts.noFooter ? null : h('div', { class: 'cardFooter' },
                     h('div', { class: 'cardText cardTextCentered cardText-first' }, h('bdi', null, m.title)),
                     h('div', { class: 'cardText cardTextCentered cardText-secondary' }, h('bdi', null, m.year || ' ')))));
@@ -626,8 +636,9 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
         const body = h('div', { class: 'sb-body' },
             m.overview ? h('p', null, m.overview) : null,
             row(t('moreLikeThis'), () => bridge('Recommendations/' + m.mediaType + '/' + m.id, null, 30 * 60e3), { variant: 'details', quiet: true, limit: 20 }));
+        const closeBtn = h('button', { class: 'paper-icon-button-light sb-close', type: 'button', 'aria-label': t('close'), title: t('close'), onclick: () => closeModal() }, icon('close'));
         const dialog = h('div', { class: 'dialog sb-dialog focuscontainer', role: 'dialog', 'aria-modal': 'true', 'aria-label': m.title },
-            h('button', { class: 'paper-icon-button-light sb-close', type: 'button', 'aria-label': t('close'), title: t('close'), onclick: () => closeModal() }, icon('close')),
+            closeBtn,
             hero, body);
         const overlay = h('div', { class: 'sb-modal' + (isTV() ? ' sb-modal-tv' : ''), onclick: (e) => { if (e.target === overlay) closeModal(); } }, dialog);
 
@@ -653,7 +664,10 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
             }
         }
         dialog.scrollTop = 0;
-        try { btn.focus({ preventScroll: true }); } catch (e) { btn.focus(); }
+        // Focus Close rather than Download so pressing Enter to open a card can never accidentally trigger a download.
+        try { closeBtn.focus({ preventScroll: true }); } catch (e) { closeBtn.focus(); }
+        // Refresh live disk space when opening the details modal so the Download button reflects current free space.
+        refreshStorage(true).then(() => { if (btn.isConnected) paintButton(btn, m); });
     }
 
     // ------------------------------------------------------------------ personal seeds
@@ -994,20 +1008,27 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
         const actions = h('div', { class: 'sb-season-actions' });
 
         if (s.canDownload) {
-            const full = storageInfo && storageInfo.ok === false;
+            const full = !storageInfo || storageInfo.ok === false || s.hasSpace === false;
             actions.append(h('button', {
                 type: 'button', class: 'paper-icon-button-light', disabled: full, 'data-sb-act': 'download-' + s.number,
-                title: full ? t('noSpace') : t('downloadSeasonTitle', { n: s.number }),
+                title: full ? (storageInfo && storageInfo.reason === 'space-unknown' ? t('spaceUnknown') : t('noSpace')) : t('downloadSeasonTitle', { n: s.number }),
                 'aria-label': t('downloadSeasonAria', { n: s.number }),
                 onclick: async (e) => {
+                    if (!e || !e.isTrusted) return;
+                    if (!confirm(t('confirmDownloadSeason', { n: s.number, title: r.title }))) return;
                     const btn = e.currentTarget;
                     btn.disabled = true;
                     try {
-                        const res = await call('SeerrBridge/Request', { mediaType: 'tv', tmdbId: r.tmdbId, season: s.number }, 'POST');
+                        const res = await call('SeerrBridge/Request', { mediaType: 'tv', tmdbId: r.tmdbId, season: s.number }, 'POST', { 'X-SeerrBridge-User-Action': '1' });
                         toast('“' + r.title + '” — ' + (res.message || t('requestedFallback')));
                         memo.clear();
+                        refreshStorage(true);
                         reload();
-                    } catch (err) { btn.disabled = false; toast(err.message, 'err'); }
+                    } catch (err) {
+                        btn.disabled = false;
+                        toast(err.message, 'err');
+                        if (err.status === 507) { refreshStorage(true); reload(); }
+                    }
                 },
             }, icon('file_download')));
         }

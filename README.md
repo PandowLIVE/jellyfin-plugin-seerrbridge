@@ -22,7 +22,8 @@ jellyfin-web ──(Jellyfin auth)──► /SeerrBridge/* (this plugin) ──(
 * The Seerr API key stays on the Jellyfin server.
 * Each request is sent as **the user's own Seerr account**. The plugin matches users by Jellyfin user ID, then by username, so Seerr's permissions, quotas, approval rules and notifications all still apply.
 * **1080p:** the request includes the Radarr/Sonarr quality profile you pick in settings. With *Auto-detect*, it uses the first profile whose name contains "1080". It's applied for every user, as long as *Send quality profile with each request* is on (see [Download language](#download-language) for how).
-* **Storage:** free space comes from Radarr/Sonarr's root folder through Seerr. Space needed = estimated size (one movie, or the episode count of the missing seasons × the per-episode size) + the reserve you set.
+* **Storage:** free space is read live from Radarr/Sonarr's root folder (subtracting active queue downloads and recent in-flight requests, serialized under a lock so rapid requests cannot race past the limit). Space needed = estimated size (one movie, or the episode count of the missing seasons × the per-episode size) + the reserve you set. If the reserve is > 0 and free space cannot be verified, downloads are blocked (fail-closed).
+* **Explicit user-initiated downloads only:** there is no auto-download. Clicking a poster opens its details popup (no hover instant-download button), every download requires an explicit trusted user click and confirmation (with `X-SeerrBridge-User-Action: 1` enforced server-side), and Seerr Bridge's Radarr/Sonarr language profiles disable automatic background quality upgrades (`upgradeAllowed = false`).
 * **TV:** by default only **one season at a time** is requested: season 1 for a new series, then the next missing season once you have it. Turn off *Series: download only one season at a time* in the settings to request every missing season (except specials) at once.
 
 ## Requirements

@@ -199,9 +199,9 @@ public sealed class SeerrClient
     /// Resolves the default non-4K Radarr ("radarr") or Sonarr ("sonarr") server configured in Seerr,
     /// the 1080p quality profile to use and the free space of its root folder.
     /// </summary>
-    public async Task<ArrTarget?> GetArrTargetAsync(string kind, CancellationToken ct)
+    public async Task<ArrTarget?> GetArrTargetAsync(string kind, CancellationToken ct, bool bypassCache = false)
     {
-        var servers = await GetAsync($"service/{kind}", TimeSpan.FromMinutes(5), ct).ConfigureAwait(false) as JsonArray;
+        var servers = await GetAsync($"service/{kind}", bypassCache ? null : TimeSpan.FromMinutes(5), ct).ConfigureAwait(false) as JsonArray;
         if (servers is null || servers.Count == 0)
         {
             return null;
@@ -215,7 +215,7 @@ public sealed class SeerrClient
         }
 
         var serverId = Int(server["id"]) ?? 0;
-        var details = await GetAsync($"service/{kind}/{serverId}", TimeSpan.FromSeconds(60), ct).ConfigureAwait(false);
+        var details = await GetAsync($"service/{kind}/{serverId}", bypassCache ? null : TimeSpan.FromSeconds(60), ct).ConfigureAwait(false);
 
         var profiles = (details?["profiles"] as JsonArray ?? new JsonArray())
             .OfType<JsonObject>()

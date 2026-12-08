@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -27,6 +28,10 @@ public class SeerrBridgeController : ControllerBase
 {
     private const string TmdbImage = "https://image.tmdb.org/t/p/";
     private const double Gb = 1_000_000_000d;
+    private const double GiB = 1_073_741_824d;
+    private static readonly TimeSpan PendingReservationTtl = TimeSpan.FromMinutes(3);
+    private static readonly SemaphoreSlim RequestSpaceLock = new(1, 1);
+    private static readonly ConcurrentDictionary<string, (DateTime Expires, long Bytes)> PendingSpaceReservations = new();
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -238,8 +243,8 @@ public class SeerrBridgeController : ControllerBase
             var tv = await _seerr.GetArrTargetAsync("sonarr", ct).ConfigureAwait(false);
             return Json(new
             {
-                movie = StorageInfo(movie, Config.MovieSizeGb),
-                tv = StorageInfo(tv, Config.EpisodeSizeGb * 10),
+                movie = await StorageInfoAsync("radarr", movie, Config.MovieSizeGb, ct).ConfigureAwait(false),
+                tv = await StorageInfoAsync("sonarr", tv, Config.EpisodeSizeGb * 10, ct).ConfigureAwait(false),
             });
         });
     }
@@ -251,6 +256,12 @@ public class SeerrBridgeController : ControllerBase
     {
         return Guard(async () =>
         {
+            // Only allow downloads explicitly started by a user action in the UI (no auto-downloads or background triggers).
+            if (!string.Equals(Request.Headers["X-SeerrBridge-User-Action"].ToString(), "1", StringComparison.Ordinal))
+            {
+                return BadRequest(new { message = L("user_action_required") });
+            }
+
             var type = NormalizeType(mediaType);
             if (type is null || tmdbId <= 0)
             {
@@ -259,12 +270,12 @@ public class SeerrBridgeController : ControllerBase
 
             // 1. Who is asking?
             var (jfUserId, username) = CurrentUser();
-            int? seerrUser = null;
-            if (jfUserId.HasValue)
+            if (!jfUserId.HasValue)
             {
-                seerrUser = await _seerr.ResolveSeerrUserAsync(jfUserId.Value, username, ct).ConfigureAwait(false);
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = L("user_action_required") });
             }
 
+            var seerrUser = await _seerr.ResolveSeerrUserAsync(jfUserId.Value, username, ct).ConfigureAwait(false);
             if (seerrUser is null && !Config.AllowUnmappedUsers)
             {
                 return StatusCode(StatusCodes.Status403Forbidden, new
@@ -273,144 +284,161 @@ public class SeerrBridgeController : ControllerBase
                 });
             }
 
-            // 2. Where will it go, and is there room?
-            var target = await _seerr.GetArrTargetAsync(type == "movie" ? "radarr" : "sonarr", ct).ConfigureAwait(false);
-            if (target is null)
+            // Serialize space check + submission so concurrent/rapid clicks cannot race past the free-space reserve.
+            await RequestSpaceLock.WaitAsync(ct).ConfigureAwait(false);
+            try
             {
-                return StatusCode(StatusCodes.Status409Conflict, new { message = L("no_arr", type == "movie" ? "Radarr" : "Sonarr") });
-            }
-
-            var body = new JsonObject
-            {
-                ["mediaType"] = type,
-                ["mediaId"] = tmdbId,
-                ["is4k"] = false,
-            };
-
-            double requiredGb;
-            string what = L("what_movie");
-            int? existingServiceId = null;
-            int? existingArrId = null;
-            if (type == "tv")
-            {
-                var show = await _seerr.GetAsync($"tv/{tmdbId}", null, ct).ConfigureAwait(false);
-                existingServiceId = SeerrClient.Int(show?["mediaInfo"]?["serviceId"]);
-                existingArrId = SeerrClient.Int(show?["mediaInfo"]?["externalServiceId"]);
-                List<int> seasons;
-                int episodes;
-                if (season is > 0)
+                // 2. Where will it go, and is there room?
+                var kind = type == "movie" ? "radarr" : "sonarr";
+                var target = await _seerr.GetArrTargetAsync(kind, ct, bypassCache: true).ConfigureAwait(false);
+                if (target is null)
                 {
-                    // A specific season, from the seasons panel.
-                    var target1 = (show?["seasons"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
-                        .FirstOrDefault(s => SeerrClient.Int(s["seasonNumber"]) == season);
-                    if (target1 is null)
+                    return StatusCode(StatusCodes.Status409Conflict, new { message = L("no_arr", type == "movie" ? "Radarr" : "Sonarr") });
+                }
+
+                var body = new JsonObject
+                {
+                    ["mediaType"] = type,
+                    ["mediaId"] = tmdbId,
+                    ["is4k"] = false,
+                };
+
+                double requiredGb;
+                string what = L("what_movie");
+                int? existingServiceId = null;
+                int? existingArrId = null;
+                if (type == "tv")
+                {
+                    var show = await _seerr.GetAsync($"tv/{tmdbId}", null, ct).ConfigureAwait(false);
+                    existingServiceId = SeerrClient.Int(show?["mediaInfo"]?["serviceId"]);
+                    existingArrId = SeerrClient.Int(show?["mediaInfo"]?["externalServiceId"]);
+                    List<int> seasons;
+                    int episodes;
+                    if (season is > 0)
                     {
-                        return NotFound(new { message = L("season_not_found", season) });
+                        // A specific season, from the seasons panel.
+                        var target1 = (show?["seasons"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+                            .FirstOrDefault(s => SeerrClient.Int(s["seasonNumber"]) == season);
+                        if (target1 is null)
+                        {
+                            return NotFound(new { message = L("season_not_found", season) });
+                        }
+
+                        seasons = new List<int> { season.Value };
+                        episodes = SeerrClient.Int(target1["episodeCount"]) ?? 10;
+                        _seerr.ForgetSeasonDeleted(tmdbId, season.Value);
+                    }
+                    else
+                    {
+                        (seasons, episodes) = MissingSeasons(show, Config.TvFirstSeasonOnly);
                     }
 
-                    seasons = new List<int> { season.Value };
-                    episodes = SeerrClient.Int(target1["episodeCount"]) ?? 10;
-                    _seerr.ForgetSeasonDeleted(tmdbId, season.Value);
+                    if (seasons.Count == 0)
+                    {
+                        return StatusCode(StatusCodes.Status409Conflict, new { message = L("all_requested") });
+                    }
+
+                    body["seasons"] = new JsonArray(seasons.Select(s => (JsonNode)s).ToArray());
+                    requiredGb = Math.Max(1, episodes) * Config.EpisodeSizeGb;
+                    what = seasons.Count == 1
+                        ? L("what_season", seasons[0])
+                        : L("what_seasons", string.Join(", ", seasons));
                 }
                 else
                 {
-                    (seasons, episodes) = MissingSeasons(show, Config.TvFirstSeasonOnly);
+                    requiredGb = Config.MovieSizeGb;
                 }
 
-                if (seasons.Count == 0)
+                var effectiveFreeBytes = await GetEffectiveFreeBytesAsync(kind, target, ct).ConfigureAwait(false);
+                if (Config.ReserveFreeSpaceGb > 0 && !effectiveFreeBytes.HasValue)
                 {
-                    return StatusCode(StatusCodes.Status409Conflict, new { message = L("all_requested") });
+                    return StatusCode(StatusCodes.Status507InsufficientStorage, new { message = L("space_unknown") });
                 }
 
-                body["seasons"] = new JsonArray(seasons.Select(s => (JsonNode)s).ToArray());
-                requiredGb = Math.Max(1, episodes) * Config.EpisodeSizeGb;
-                what = seasons.Count == 1
-                    ? L("what_season", seasons[0])
-                    : L("what_seasons", string.Join(", ", seasons));
-            }
-            else
-            {
-                requiredGb = Config.MovieSizeGb;
-            }
-
-            if (target.FreeBytes.HasValue)
-            {
-                var freeGb = target.FreeBytes.Value / Gb;
-                if (freeGb - requiredGb < Config.ReserveFreeSpaceGb)
+                if (effectiveFreeBytes.HasValue)
                 {
-                    return StatusCode(StatusCodes.Status507InsufficientStorage, new
+                    var freeGb = effectiveFreeBytes.Value / GiB;
+                    if (freeGb - requiredGb < Config.ReserveFreeSpaceGb)
                     {
-                        message = L("no_space", freeGb, requiredGb, Config.ReserveFreeSpaceGb)
-                    });
-                }
-            }
-
-            // 3. Which quality profile: the 1080p one, or its copy that requires the download language.
-            var kind = type == "movie" ? "radarr" : "sonarr";
-            var profileId = target.ProfileId;
-            var profileName = target.ProfileName;
-            int? languageProfileId = null;
-            var language = Config.DownloadLanguage?.Trim();
-            if (Config.SendProfileOverride && !string.IsNullOrEmpty(language) && target.ProfileId > 0)
-            {
-                var lp = await _arr.EnsureLanguageProfileAsync(
-                    kind,
-                    target.ServerId,
-                    target.ProfileId,
-                    language,
-                    Config.ConfigureIndexerMultiLanguages,
-                    ct).ConfigureAwait(false);
-                profileId = lp.ProfileId;
-                profileName = lp.ProfileName;
-                languageProfileId = lp.LanguageProfileId;
-
-                // If the series is already in Sonarr (e.g. requesting season 2), update its profile before Seerr triggers a search.
-                if (existingServiceId is >= 0 && existingArrId is > 0)
-                {
-                    try
-                    {
-                        await _arr.EnsureMediaProfileAsync(kind, existingServiceId.Value, existingArrId.Value, profileId, languageProfileId, ct).ConfigureAwait(false);
-                    }
-                    catch (SeerrException ex)
-                    {
-                        _logger.LogWarning("Seerr Bridge: couldn't sync {Kind} profile on existing item {ArrId}: {Message}", kind, existingArrId, ex.Message);
+                        return StatusCode(StatusCodes.Status507InsufficientStorage, new
+                        {
+                            message = L("no_space", freeGb, requiredGb, Config.ReserveFreeSpaceGb)
+                        });
                     }
                 }
-            }
 
-            // 4. Request it, attributed to the user's Seerr account (quotas, approvals and notifications apply).
-            var created = await SubmitRequestAsync(body, type, seerrUser, target, profileId, languageProfileId, ct).ConfigureAwait(false);
-            _seerr.ClearCache();
-
-            var requestStatus = SeerrClient.Int(created?["status"]) ?? 1; // 1 pending approval, 2 approved
-            if (requestStatus == 2 && Config.SendProfileOverride && !string.IsNullOrEmpty(language))
-            {
-                var createdServiceId = SeerrClient.Int(created?["media"]?["serviceId"]) ?? target.ServerId;
-                var createdArrId = SeerrClient.Int(created?["media"]?["externalServiceId"]);
-                if (createdArrId is > 0 && (createdArrId != existingArrId || createdServiceId != existingServiceId))
+                // 3. Which quality profile: the 1080p one, or its copy that requires the download language.
+                var profileId = target.ProfileId;
+                var profileName = target.ProfileName;
+                int? languageProfileId = null;
+                var language = Config.DownloadLanguage?.Trim();
+                if (Config.SendProfileOverride && !string.IsNullOrEmpty(language) && target.ProfileId > 0)
                 {
-                    try
+                    var lp = await _arr.EnsureLanguageProfileAsync(
+                        kind,
+                        target.ServerId,
+                        target.ProfileId,
+                        language,
+                        Config.ConfigureIndexerMultiLanguages,
+                        ct).ConfigureAwait(false);
+                    profileId = lp.ProfileId;
+                    profileName = lp.ProfileName;
+                    languageProfileId = lp.LanguageProfileId;
+
+                    // If the series is already in Sonarr (e.g. requesting season 2), update its profile before Seerr triggers a search.
+                    if (existingServiceId is >= 0 && existingArrId is > 0)
                     {
-                        await _arr.EnsureMediaProfileAsync(kind, createdServiceId, createdArrId.Value, profileId, languageProfileId, ct).ConfigureAwait(false);
-                    }
-                    catch (SeerrException ex)
-                    {
-                        _logger.LogDebug("Seerr Bridge: couldn't verify {Kind} profile on item {ArrId}: {Message}", kind, createdArrId, ex.Message);
+                        try
+                        {
+                            await _arr.EnsureMediaProfileAsync(kind, existingServiceId.Value, existingArrId.Value, profileId, languageProfileId, ct).ConfigureAwait(false);
+                        }
+                        catch (SeerrException ex)
+                        {
+                            _logger.LogWarning("Seerr Bridge: couldn't sync {Kind} profile on existing item {ArrId}: {Message}", kind, existingArrId, ex.Message);
+                        }
                     }
                 }
-            }
-            var mediaStatus = SeerrClient.Int(created?["media"]?["status"]) ?? (requestStatus == 2 ? 3 : 2);
-            _logger.LogInformation("Seerr Bridge: {User} requested {Type} {TmdbId} ({Profile})", username, type, tmdbId, profileName);
 
-            return Json(new
+                // 4. Request it, attributed to the user's Seerr account (quotas, approvals and notifications apply).
+                var created = await SubmitRequestAsync(body, type, seerrUser, target, profileId, languageProfileId, ct).ConfigureAwait(false);
+                PendingSpaceReservations[$"{kind}:{tmdbId}:{season ?? 0}"] = (DateTime.UtcNow + PendingReservationTtl, (long)(requiredGb * GiB));
+                _seerr.ClearCache();
+
+                var requestStatus = SeerrClient.Int(created?["status"]) ?? 1; // 1 pending approval, 2 approved
+                if (requestStatus == 2 && Config.SendProfileOverride && !string.IsNullOrEmpty(language))
+                {
+                    var createdServiceId = SeerrClient.Int(created?["media"]?["serviceId"]) ?? target.ServerId;
+                    var createdArrId = SeerrClient.Int(created?["media"]?["externalServiceId"]);
+                    if (createdArrId is > 0 && (createdArrId != existingArrId || createdServiceId != existingServiceId))
+                    {
+                        try
+                        {
+                            await _arr.EnsureMediaProfileAsync(kind, createdServiceId, createdArrId.Value, profileId, languageProfileId, ct).ConfigureAwait(false);
+                        }
+                        catch (SeerrException ex)
+                        {
+                            _logger.LogDebug("Seerr Bridge: couldn't verify {Kind} profile on item {ArrId}: {Message}", kind, createdArrId, ex.Message);
+                        }
+                    }
+                }
+
+                var mediaStatus = SeerrClient.Int(created?["media"]?["status"]) ?? (requestStatus == 2 ? 3 : 2);
+                _logger.LogInformation("Seerr Bridge: {User} requested {Type} {TmdbId} ({Profile})", username, type, tmdbId, profileName);
+
+                return Json(new
+                {
+                    requestStatus,
+                    mediaStatus,
+                    profile = profileName,
+                    message = requestStatus == 2
+                        ? L("requested_approved", what, profileName ?? "1080p")
+                        : L("requested_pending", what),
+                });
+            }
+            finally
             {
-                requestStatus,
-                mediaStatus,
-                profile = profileName,
-                message = requestStatus == 2
-                    ? L("requested_approved", what, profileName ?? "1080p")
-                    : L("requested_pending", what),
-            });
+                RequestSpaceLock.Release();
+            }
         });
     }
 
@@ -593,8 +621,8 @@ public class SeerrBridgeController : ControllerBase
 
             var storage = new
             {
-                movie = StorageInfo(await SafeTarget("radarr", ct).ConfigureAwait(false), Config.MovieSizeGb),
-                tv = StorageInfo(await SafeTarget("sonarr", ct).ConfigureAwait(false), Config.EpisodeSizeGb * 10),
+                movie = await StorageInfoAsync("radarr", await SafeTarget("radarr", ct).ConfigureAwait(false), Config.MovieSizeGb, ct).ConfigureAwait(false),
+                tv = await StorageInfoAsync("sonarr", await SafeTarget("sonarr", ct).ConfigureAwait(false), Config.EpisodeSizeGb * 10, ct).ConfigureAwait(false),
             };
 
             if (!everyone && seerrUser is null)
@@ -881,6 +909,8 @@ public class SeerrBridgeController : ControllerBase
             var downloads = (info?["downloadStatus"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().ToList();
             var requests = ActiveRequests(info);
 
+            var sonarrTarget = await SafeTarget("sonarr", ct).ConfigureAwait(false);
+            var sonarrFreeBytes = sonarrTarget is not null ? await GetEffectiveFreeBytesAsync("sonarr", sonarrTarget, ct).ConfigureAwait(false) : null;
             var seasons = new List<object>();
             foreach (var s in (show?["seasons"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
                          .OrderBy(s => SeerrClient.Int(s["seasonNumber"]) ?? 0))
@@ -897,6 +927,11 @@ public class SeerrBridgeController : ControllerBase
                 var status = seasonStatus.TryGetValue(n, out var st) ? st : 1;
                 var dl = downloads.Where(d => SeerrClient.Int(d["episode"]?["seasonNumber"]) == n).Select(MapDownloadNode).ToList();
                 var deleted = _seerr.WasSeasonDeleted(tmdbId, n);
+                var epCount = SeerrClient.Int(s["episodeCount"]) ?? 0;
+                var seasonRequiredGb = Math.Max(1, epCount > 0 ? epCount : 10) * Config.EpisodeSizeGb;
+                var hasSpace = sonarrTarget is not null && (sonarrFreeBytes.HasValue
+                    ? (sonarrFreeBytes.Value / GiB) - seasonRequiredGb >= Config.ReserveFreeSpaceGb
+                    : Config.ReserveFreeSpaceGb <= 0);
 
                 string state;
                 if (deleted)
@@ -932,11 +967,12 @@ public class SeerrBridgeController : ControllerBase
                 {
                     number = n,
                     name = SeerrClient.Str(s["name"]),
-                    episodes = SeerrClient.Int(s["episodeCount"]) ?? 0,
+                    episodes = epCount,
                     state,
                     mine,
                     requestedBy = SeerrClient.Str(request?["requestedBy"]?["displayName"]),
                     canDownload = state == "missing" && request is null,
+                    hasSpace,
                     canDelete = mine && !deleted && state != "missing",
                     downloads = dl,
                 });
@@ -945,7 +981,7 @@ public class SeerrBridgeController : ControllerBase
             return Json(new
             {
                 linked = seerrUser.HasValue,
-                storage = StorageInfo(await SafeTarget("sonarr", ct).ConfigureAwait(false), Config.EpisodeSizeGb * 10),
+                storage = BuildStorageInfo(sonarrTarget, sonarrFreeBytes, Config.EpisodeSizeGb * 10),
                 seasons,
             });
         });
@@ -1072,7 +1108,46 @@ public class SeerrBridgeController : ControllerBase
             profiles = t.Profiles.Select(p => new { id = p.Id, name = p.Name }),
         };
 
-    private static object StorageInfo(ArrTarget? t, double requiredGb)
+    private async Task<long?> GetEffectiveFreeBytesAsync(string kind, ArrTarget target, CancellationToken ct)
+    {
+        var disk = await _arr.GetDiskStatusAsync(kind, target.ServerId, target.RootFolder, ct).ConfigureAwait(false);
+        var rawFree = disk?.FreeBytes ?? target.FreeBytes;
+        if (!rawFree.HasValue)
+        {
+            return null;
+        }
+
+        var now = DateTime.UtcNow;
+        long reserved = 0;
+        var prefix = kind + ":";
+        foreach (var (k, v) in PendingSpaceReservations)
+        {
+            if (v.Expires <= now)
+            {
+                PendingSpaceReservations.TryRemove(k, out _);
+            }
+            else if (k.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                reserved += v.Bytes;
+            }
+        }
+
+        var pendingBytes = Math.Max(disk?.QueuedBytes ?? 0, reserved);
+        return Math.Max(0, rawFree.Value - pendingBytes);
+    }
+
+    private async Task<object> StorageInfoAsync(string kind, ArrTarget? t, double requiredGb, CancellationToken ct)
+    {
+        if (t is null)
+        {
+            return new { ok = false, reason = "not-configured" };
+        }
+
+        var effectiveFree = await GetEffectiveFreeBytesAsync(kind, t, ct).ConfigureAwait(false);
+        return BuildStorageInfo(t, effectiveFree, requiredGb);
+    }
+
+    private static object BuildStorageInfo(ArrTarget? t, long? effectiveFreeBytes, double requiredGb)
     {
         if (t is null)
         {
@@ -1087,12 +1162,18 @@ public class SeerrBridgeController : ControllerBase
             profile = $"{profile} · {lang}";
         }
 
-        if (!t.FreeBytes.HasValue)
+        if (!effectiveFreeBytes.HasValue)
         {
+            // Fail closed when a reserve is configured and free space cannot be determined.
+            if (Config.ReserveFreeSpaceGb > 0)
+            {
+                return new { ok = false, reason = "space-unknown", profile };
+            }
+
             return new { ok = true, profile };
         }
 
-        var freeGb = t.FreeBytes.Value / Gb;
+        var freeGb = effectiveFreeBytes.Value / GiB;
         return new
         {
             ok = freeGb - requiredGb >= Config.ReserveFreeSpaceGb,

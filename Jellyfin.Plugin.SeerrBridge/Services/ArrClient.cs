@@ -19,6 +19,9 @@ public sealed record SeasonDeleteResult(int FilesDeleted, long BytesFreed, int D
 /// <summary>Outcome of deleting a whole movie or series.</summary>
 public sealed record MediaDeleteResult(bool WasInArr, long BytesFreed, int DownloadsCancelled);
 
+/// <summary>Live disk and queue status from Radarr/Sonarr.</summary>
+public sealed record ArrDiskStatus(long? FreeBytes, long QueuedBytes);
+
 /// <summary>A quality profile that only accepts releases in one language (see <see cref="ArrClient.EnsureLanguageProfileAsync"/>).</summary>
 public sealed record LanguageProfile(
     int ProfileId,
@@ -217,6 +220,8 @@ public sealed class ArrClient
 
             desired["minFormatScore"] = effectiveBaseMin + LanguageScore;
             desired["cutoffFormatScore"] = Math.Max(SeerrClient.Int(baseProfile["cutoffFormatScore"]) ?? 0, effectiveBaseMin + LanguageScore);
+            // Prevent Radarr/Sonarr from automatically re-downloading upgrades in the background without user action.
+            desired["upgradeAllowed"] = false;
             if (desired.ContainsKey("language"))
             {
                 // Radarr: also enforce the language natively on the quality profile (accepts both VF and MULTi containing this language).
@@ -300,6 +305,50 @@ public sealed class ArrClient
 
     /// <summary>Forgets the language profiles resolved so far (after the settings change).</summary>
     public void ClearLanguageProfiles() => _languageProfiles.Clear();
+
+    /// <summary>
+    /// Reads live, uncached free space of <paramref name="rootFolder"/> and remaining bytes of all queued downloads
+    /// directly from Radarr/Sonarr, so the free-space guard reflects the real disk state including active downloads.
+    /// </summary>
+    public async Task<ArrDiskStatus?> GetDiskStatusAsync(string kind, int serverId, string? rootFolder, CancellationToken ct)
+    {
+        try
+        {
+            var conn = await GetConnectionAsync(kind, serverId, ct).ConfigureAwait(false);
+            var roots = (await SendAsync(kind, conn, HttpMethod.Get, "rootfolder", null, ct).ConfigureAwait(false) as JsonArray ?? new JsonArray())
+                .OfType<JsonObject>().ToList();
+            var normalized = rootFolder?.TrimEnd('/', '\\');
+            var root = roots.FirstOrDefault(r => string.Equals(SeerrClient.Str(r["path"])?.TrimEnd('/', '\\'), normalized, StringComparison.OrdinalIgnoreCase))
+                ?? roots.FirstOrDefault();
+            var freeBytes = SeerrClient.Long(root?["freeSpace"]);
+
+            long queuedBytes = 0;
+            try
+            {
+                var queue = await SendAsync(kind, conn, HttpMethod.Get, "queue?page=1&pageSize=200", null, ct).ConfigureAwait(false);
+                var records = (queue?["records"] as JsonArray ?? new JsonArray()).OfType<JsonObject>();
+                foreach (var rec in records)
+                {
+                    var left = SeerrClient.Long(rec["sizeleft"]) ?? SeerrClient.Long(rec["sizeLeft"]) ?? 0;
+                    if (left > 0)
+                    {
+                        queuedBytes += left;
+                    }
+                }
+            }
+            catch (SeerrException ex)
+            {
+                _logger.LogDebug("Seerr Bridge: could not read {Kind} queue for space check: {Message}", kind, ex.Message);
+            }
+
+            return new ArrDiskStatus(freeBytes, queuedBytes);
+        }
+        catch (SeerrException ex)
+        {
+            _logger.LogDebug("Seerr Bridge: could not read live disk status from {Kind}: {Message}", kind, ex.Message);
+            return null;
+        }
+    }
 
     private static JsonObject LanguageSpec(string name, int langId) => new()
     {
