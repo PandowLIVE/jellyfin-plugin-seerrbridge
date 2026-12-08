@@ -391,7 +391,10 @@ public class SeerrBridgeController : ControllerBase
                     {
                         try
                         {
-                            await _arr.EnsureMediaProfileAsync(kind, existingServiceId.Value, existingArrId.Value, profileId, languageProfileId, ct).ConfigureAwait(false);
+                            if (await _arr.EnsureMediaProfileAsync(kind, existingServiceId.Value, existingArrId.Value, profileId, languageProfileId, ct).ConfigureAwait(false))
+                            {
+                                await _arr.TriggerSearchAsync(kind, existingServiceId.Value, existingArrId.Value, season, ct).ConfigureAwait(false);
+                            }
                         }
                         catch (SeerrException ex)
                         {
@@ -414,7 +417,10 @@ public class SeerrBridgeController : ControllerBase
                     {
                         try
                         {
-                            await _arr.EnsureMediaProfileAsync(kind, createdServiceId, createdArrId.Value, profileId, languageProfileId, ct).ConfigureAwait(false);
+                            if (await _arr.EnsureMediaProfileAsync(kind, createdServiceId, createdArrId.Value, profileId, languageProfileId, ct).ConfigureAwait(false))
+                            {
+                                await _arr.TriggerSearchAsync(kind, createdServiceId, createdArrId.Value, season, ct).ConfigureAwait(false);
+                            }
                         }
                         catch (SeerrException ex)
                         {
@@ -543,6 +549,11 @@ public class SeerrBridgeController : ControllerBase
             var (jfId, name) = CurrentUser();
             int? me = jfId.HasValue ? await _seerr.ResolveSeerrUserAsync(jfId.Value, name, ct).ConfigureAwait(false) : null;
 
+            var radarrDisk = radarr is not null ? await DiskDetailsAsync("radarr", radarr, ct).ConfigureAwait(false) : null;
+            var sonarrDisk = sonarr is not null ? await DiskDetailsAsync("sonarr", sonarr, ct).ConfigureAwait(false) : null;
+            var radarrDiagnostics = radarr is not null ? await _arr.GetDiagnosticsAsync("radarr", radarr.ServerId, ct).ConfigureAwait(false) : null;
+            var sonarrDiagnostics = sonarr is not null ? await _arr.GetDiagnosticsAsync("sonarr", sonarr.ServerId, ct).ConfigureAwait(false) : null;
+
             return Json(new
             {
                 ok = true,
@@ -554,8 +565,26 @@ public class SeerrBridgeController : ControllerBase
                 language = string.IsNullOrWhiteSpace(Config.DownloadLanguage) ? null : Config.DownloadLanguage.Trim(),
                 radarrLanguage,
                 sonarrLanguage,
+                radarrDisk,
+                sonarrDisk,
+                radarrDiagnostics,
+                sonarrDiagnostics,
             });
         });
+    }
+
+    private async Task<object?> DiskDetailsAsync(string kind, ArrTarget target, CancellationToken ct)
+    {
+        var disk = await _arr.GetDiskStatusAsync(kind, target.ServerId, target.RootFolder, ct).ConfigureAwait(false);
+        var effective = await GetEffectiveFreeBytesAsync(kind, target, ct).ConfigureAwait(false);
+        return new
+        {
+            rawFreeGb = disk?.FreeBytes is { } raw ? Math.Round(raw / GiB, 2) : (double?)null,
+            queuedGb = disk is not null ? Math.Round(disk.QueuedBytes / GiB, 2) : (double?)null,
+            effectiveFreeGb = effective is { } eff ? Math.Round(eff / GiB, 2) : (double?)null,
+            queueRecords = disk?.QueueRecordCount ?? 0,
+            distinctDownloads = disk?.DistinctDownloads ?? 0,
+        };
     }
 
     /// <summary>Settings page: prepares the download language profile now, so problems show up there and not on a request.</summary>
@@ -1335,7 +1364,7 @@ public class SeerrBridgeController : ControllerBase
     private (Guid? Id, string? Username) CurrentUser()
     {
         var claim = User.FindFirst("Jellyfin-UserId")?.Value;
-        if (!Guid.TryParse(claim, out var id))
+        if (!Guid.TryParse(claim, out var id) || id == Guid.Empty)
         {
             return (null, null);
         }

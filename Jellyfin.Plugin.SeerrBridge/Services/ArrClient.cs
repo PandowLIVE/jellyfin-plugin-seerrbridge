@@ -20,7 +20,7 @@ public sealed record SeasonDeleteResult(int FilesDeleted, long BytesFreed, int D
 public sealed record MediaDeleteResult(bool WasInArr, long BytesFreed, int DownloadsCancelled);
 
 /// <summary>Live disk and queue status from Radarr/Sonarr.</summary>
-public sealed record ArrDiskStatus(long? FreeBytes, long QueuedBytes);
+public sealed record ArrDiskStatus(long? FreeBytes, long QueuedBytes, int QueueRecordCount = 0, int DistinctDownloads = 0);
 
 /// <summary>A quality profile that only accepts releases in one language (see <see cref="ArrClient.EnsureLanguageProfileAsync"/>).</summary>
 public sealed record LanguageProfile(
@@ -49,7 +49,7 @@ public sealed class ArrClient
     private const int FrenchVffBonus = 25;
 
     private const string VostfrRegex = @"\b(VOSTFR|SUBFRENCH|SUB\.?FR)\b";
-    private const string FrenchReleaseRegex = @"\b(FRENCH|TRUEFRENCH|VFF|VFQ|VFI|VF2|VFB|VF|MULTi)\b";
+    private const string FrenchReleaseRegex = @"\b(FRENCH|TRUE\.?FRENCH|VFF|VFQ|VFI|VF2|VFB|VOF|VF|MULTi)\b";
     private const string MultiRegex = @"\bMULTi\b";
     private const string VffRegex = @"\b(VFF|TRUEFRENCH|FRENCH)\b";
     private const string NonVffFrenchRegex = @"\b(VFQ|VFB|VFI|VOSTFR|SUBFRENCH|SUB\.?FR)\b";
@@ -317,8 +317,116 @@ public sealed class ArrClient
     public void ClearLanguageProfiles() => _languageProfiles.Clear();
 
     /// <summary>
+    /// Triggers an immediate Radarr movie search or Sonarr season/series search after updating a quality profile.
+    /// </summary>
+    public async Task TriggerSearchAsync(
+        string kind,
+        int serverId,
+        int arrId,
+        int? seasonNumber,
+        CancellationToken ct)
+    {
+        var conn = await GetConnectionAsync(kind, serverId, ct).ConfigureAwait(false);
+        JsonObject cmd;
+        if (kind == "radarr")
+        {
+            cmd = new JsonObject
+            {
+                ["name"] = "MoviesSearch",
+                ["movieIds"] = new JsonArray(arrId),
+            };
+        }
+        else if (seasonNumber is > 0)
+        {
+            cmd = new JsonObject
+            {
+                ["name"] = "SeasonSearch",
+                ["seriesId"] = arrId,
+                ["seasonNumber"] = seasonNumber.Value,
+            };
+        }
+        else
+        {
+            cmd = new JsonObject
+            {
+                ["name"] = "SeriesSearch",
+                ["seriesId"] = arrId,
+            };
+        }
+
+        await SendAsync(kind, conn, HttpMethod.Post, "command", cmd, ct).ConfigureAwait(false);
+        _logger.LogInformation("Seerr Bridge: triggered {Command} in {Kind} for id {ArrId}", SeerrClient.Str(cmd["name"]), kind, arrId);
+    }
+
+    /// <summary>
+    /// Reads download client status (e.g. qBittorrent), health warnings, and active queue summary from Radarr/Sonarr (redacting credentials).
+    /// </summary>
+    public async Task<object?> GetDiagnosticsAsync(string kind, int serverId, CancellationToken ct)
+    {
+        try
+        {
+            var conn = await GetConnectionAsync(kind, serverId, ct).ConfigureAwait(false);
+
+            var clientsTask = SendAsync(kind, conn, HttpMethod.Get, "downloadclient", null, ct);
+            var healthTask = SendAsync(kind, conn, HttpMethod.Get, "health", null, ct);
+            var queueTask = SendAsync(kind, conn, HttpMethod.Get, "queue?page=1&pageSize=20", null, ct);
+            await Task.WhenAll(clientsTask, healthTask, queueTask).ConfigureAwait(false);
+
+            var clients = (clientsTask.Result as JsonArray ?? new JsonArray())
+                .OfType<JsonObject>()
+                .Select(c => new
+                {
+                    id = SeerrClient.Int(c["id"]),
+                    name = SeerrClient.Str(c["name"]),
+                    implementation = SeerrClient.Str(c["implementation"]),
+                    enable = SeerrClient.Bool(c["enable"]),
+                    priority = SeerrClient.Int(c["priority"]),
+                })
+                .ToList();
+
+            var health = (healthTask.Result as JsonArray ?? new JsonArray())
+                .OfType<JsonObject>()
+                .Select(h => new
+                {
+                    source = SeerrClient.Str(h["source"]),
+                    type = SeerrClient.Str(h["type"]),
+                    message = SeerrClient.Str(h["message"]),
+                })
+                .ToList();
+
+            var queueRecords = ((queueTask.Result?["records"] as JsonArray) ?? new JsonArray())
+                .OfType<JsonObject>()
+                .Select(q => new
+                {
+                    id = SeerrClient.Int(q["id"]),
+                    downloadId = SeerrClient.Str(q["downloadId"]),
+                    title = SeerrClient.Str(q["title"]),
+                    status = SeerrClient.Str(q["status"]),
+                    trackedDownloadStatus = SeerrClient.Str(q["trackedDownloadStatus"]),
+                    trackedDownloadState = SeerrClient.Str(q["trackedDownloadState"]),
+                    downloadClient = SeerrClient.Str(q["downloadClient"]),
+                    sizeleft = SeerrClient.Long(q["sizeleft"]) ?? SeerrClient.Long(q["sizeLeft"]) ?? 0,
+                    errorMessage = SeerrClient.Str(q["errorMessage"]),
+                })
+                .ToList();
+
+            return new
+            {
+                downloadClients = clients,
+                health,
+                queueCount = SeerrClient.Int(queueTask.Result?["totalRecords"]) ?? queueRecords.Count,
+                queue = queueRecords,
+            };
+        }
+        catch (SeerrException ex)
+        {
+            return new { error = ex.Message };
+        }
+    }
+
+    /// <summary>
     /// Reads live, uncached free space of <paramref name="rootFolder"/> and remaining bytes of all queued downloads
-    /// directly from Radarr/Sonarr, so the free-space guard reflects the real disk state including active downloads.
+    /// directly from Radarr/Sonarr, deduplicated by <c>downloadId</c> so multi-episode season packs aren't counted once per episode.
     /// </summary>
     public async Task<ArrDiskStatus?> GetDiskStatusAsync(string kind, int serverId, string? rootFolder, CancellationToken ct)
     {
@@ -333,17 +441,38 @@ public sealed class ArrClient
             var freeBytes = SeerrClient.Long(root?["freeSpace"]);
 
             long queuedBytes = 0;
+            var queueRecordCount = 0;
+            var distinctDownloads = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
             try
             {
                 var queue = await SendAsync(kind, conn, HttpMethod.Get, "queue?page=1&pageSize=200", null, ct).ConfigureAwait(false);
-                var records = (queue?["records"] as JsonArray ?? new JsonArray()).OfType<JsonObject>();
+                var records = (queue?["records"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().ToList();
+                queueRecordCount = records.Count;
                 foreach (var rec in records)
                 {
-                    var left = SeerrClient.Long(rec["sizeleft"]) ?? SeerrClient.Long(rec["sizeLeft"]) ?? 0;
-                    if (left > 0)
+                    var status = SeerrClient.Str(rec["status"]);
+                    if (string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(status, "failed", StringComparison.OrdinalIgnoreCase))
                     {
-                        queuedBytes += left;
+                        continue;
                     }
+
+                    var left = SeerrClient.Long(rec["sizeleft"]) ?? SeerrClient.Long(rec["sizeLeft"]) ?? 0;
+                    if (left <= 0)
+                    {
+                        continue;
+                    }
+
+                    var downloadId = SeerrClient.Str(rec["downloadId"]);
+                    var key = !string.IsNullOrWhiteSpace(downloadId)
+                        ? "dl:" + downloadId.Trim()
+                        : "rec:" + (SeerrClient.Int(rec["id"]) ?? 0);
+                    distinctDownloads[key] = distinctDownloads.TryGetValue(key, out var prev) ? Math.Max(prev, left) : left;
+                }
+
+                foreach (var size in distinctDownloads.Values)
+                {
+                    queuedBytes += size;
                 }
             }
             catch (SeerrException ex)
@@ -351,7 +480,7 @@ public sealed class ArrClient
                 _logger.LogDebug("Seerr Bridge: could not read {Kind} queue for space check: {Message}", kind, ex.Message);
             }
 
-            return new ArrDiskStatus(freeBytes, queuedBytes);
+            return new ArrDiskStatus(freeBytes, queuedBytes, queueRecordCount, distinctDownloads.Count);
         }
         catch (SeerrException ex)
         {
