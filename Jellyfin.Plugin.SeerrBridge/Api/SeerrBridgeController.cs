@@ -159,7 +159,8 @@ public class SeerrBridgeController : ControllerBase
                 return NotFound();
             }
 
-            var data = await _seerr.GetAsync($"{path}?page={Math.Max(1, page)}{Lq}", TimeSpan.FromMinutes(15), ct).ConfigureAwait(false);
+            var langParam = path is "discover/movies" or "discover/tv" ? "&language=all" : Lq;
+            var data = await _seerr.GetAsync($"{path}?page={Math.Max(1, page)}{langParam}", TimeSpan.FromMinutes(15), ct).ConfigureAwait(false);
             return Json(new { results = MapResults(data?["results"]) });
         });
     }
@@ -300,7 +301,8 @@ public class SeerrBridgeController : ControllerBase
                     sb.Append("&watchProviders=").Append(provider.Value);
                 }
 
-                sb.Append(Lq);
+                // Seerr's discover endpoints treat "language" as original-language filter, not display locale.
+                sb.Append("&language=all");
                 return sb.ToString();
             }
 
@@ -540,7 +542,7 @@ public class SeerrBridgeController : ControllerBase
             var genreResults = await Task.WhenAll(topGenres.Select(async g =>
             {
                 var endpoint = g.preferTv ? "discover/tv" : "discover/movies";
-                var node = await SafeGetAsync($"{endpoint}?page=1&sortBy=popularity.desc&genre={g.id}{Lq}", TimeSpan.FromMinutes(15), ct).ConfigureAwait(false);
+                var node = await SafeGetAsync($"{endpoint}?page=1&sortBy=popularity.desc&genre={g.id}&language=all", TimeSpan.FromMinutes(15), ct).ConfigureAwait(false);
                 var cards = MapResults(node?["results"], g.preferTv ? "tv" : "movie")
                     .Where(c => !seedKeys.Contains(c.MediaType + ":" + c.Id) && c.Status is not (5 or 2 or 3))
                     .Take(20)

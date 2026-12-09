@@ -7,7 +7,7 @@
     'use strict';
 
     if (window.__seerrBridge) return;
-    window.__seerrBridge = { version: '1.14.0' };
+    window.__seerrBridge = { version: '1.14.1' };
 
     const S = { UNKNOWN: 1, PENDING: 2, PROCESSING: 3, PARTIAL: 4, AVAILABLE: 5, BLOCKED: 6, DELETED: 7 };
     const TICK_MS = 500;
@@ -776,13 +776,14 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
         const items = (q) => call('Items', Object.assign({ userId, Recursive: true, Fields: 'ProviderIds', EnableImages: false, EnableUserData: false }, q))
             .then((r) => (r && r.Items) || []).catch(() => []);
 
-        const [movies, resumable, favourites, episodes] = await Promise.all([
+        const [movies, resumable, favourites, episodes, nextUp] = await Promise.all([
             items({ IncludeItemTypes: 'Movie', Filters: 'IsPlayed', SortBy: 'DatePlayed', SortOrder: 'Descending', Limit: 8 }),
             items({ IncludeItemTypes: 'Movie,Episode', Filters: 'IsResumable', SortBy: 'DatePlayed', SortOrder: 'Descending', Limit: 8, Fields: 'ProviderIds,SeriesId' }),
             items({ IncludeItemTypes: 'Movie,Series', Filters: 'IsFavorite', SortBy: 'Random', Limit: 8 }),
             items({ IncludeItemTypes: 'Episode', Filters: 'IsPlayed', SortBy: 'DatePlayed', SortOrder: 'Descending', Limit: 40, Fields: 'SeriesId' }),
+            call('Shows/NextUp', { UserId: userId, Limit: 6, Fields: 'ProviderIds', EnableImages: false, EnableUserData: false }).then((r) => (r && r.Items) || []).catch(() => []),
         ]);
-        const seriesIds = [...new Set([...episodes, ...resumable.filter((r) => r.SeriesId)].map((e) => e.SeriesId).filter(Boolean))].slice(0, 6);
+        const seriesIds = [...new Set([...episodes, ...resumable.filter((r) => r.SeriesId), ...nextUp].map((e) => e.SeriesId).filter(Boolean))].slice(0, 6);
         const series = seriesIds.length ? await items({ Ids: seriesIds.join(',') }) : [];
 
         const out = { movies: new Set(), tv: new Set(), favMovies: new Set(), favTv: new Set() };
