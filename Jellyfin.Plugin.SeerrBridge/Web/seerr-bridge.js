@@ -7,7 +7,7 @@
     'use strict';
 
     if (window.__seerrBridge) return;
-    window.__seerrBridge = { version: '1.13.0' };
+    window.__seerrBridge = { version: '1.14.0' };
 
     const S = { UNKNOWN: 1, PENDING: 2, PROCESSING: 3, PARTIAL: 4, AVAILABLE: 5, BLOCKED: 6, DELETED: 7 };
     const TICK_MS = 500;
@@ -170,6 +170,10 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
             nothingDownloading: 'Nothing downloading right now', notLinked: 'Your Jellyfin account is not linked to Seerr yet.',
             noRequests: 'No requests yet — find something in Discover.', seerrError: 'Seerr: {msg}',
             units: ['B', 'KB', 'MB', 'GB', 'TB'], perSecond: '/s', dur: { s: 's', min: 'min', h: 'h', d: 'd' },
+            allTypes: 'All', moviesOnly: 'Movies', seriesOnly: 'Series',
+            allPlatforms: 'All platforms', allGenres: 'All genres',
+            sortPopular: 'Popular', sortRating: 'Top rated', clearFilters: 'Clear filters',
+            onPlatform: 'On {name}', noBrowseResults: 'No matching titles found for these filters.',
         },
         fr: {
             play: 'Lire', inLibrary: 'Dans la bibliothèque', requested: 'Demandé', downloading: 'En téléchargement', unavailable: 'Indisponible',
@@ -208,6 +212,10 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
             nothingDownloading: 'Aucun téléchargement en cours', notLinked: 'Votre compte Jellyfin n\'est pas encore lié à Seerr.',
             noRequests: 'Aucune demande pour l\'instant — trouvez quelque chose dans Découvrir.', seerrError: 'Seerr : {msg}',
             units: ['o', 'Ko', 'Mo', 'Go', 'To'], perSecond: '/s', dur: { s: 's', min: 'min', h: 'h', d: 'j' },
+            allTypes: 'Tout', moviesOnly: 'Films', seriesOnly: 'Séries',
+            allPlatforms: 'Toutes les plateformes', allGenres: 'Tous les genres',
+            sortPopular: 'Populaires', sortRating: 'Mieux notés', clearFilters: 'Réinitialiser',
+            onPlatform: 'Sur {name}', noBrowseResults: 'Aucun titre trouvé pour ces filtres.',
         },
     };
 
@@ -768,21 +776,32 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
         const items = (q) => call('Items', Object.assign({ userId, Recursive: true, Fields: 'ProviderIds', EnableImages: false, EnableUserData: false }, q))
             .then((r) => (r && r.Items) || []).catch(() => []);
 
-        const [movies, favourites, episodes] = await Promise.all([
-            items({ IncludeItemTypes: 'Movie', Filters: 'IsPlayed', SortBy: 'DatePlayed', SortOrder: 'Descending', Limit: 6 }),
-            items({ IncludeItemTypes: 'Movie,Series', Filters: 'IsFavorite', SortBy: 'Random', Limit: 4 }),
+        const [movies, resumable, favourites, episodes] = await Promise.all([
+            items({ IncludeItemTypes: 'Movie', Filters: 'IsPlayed', SortBy: 'DatePlayed', SortOrder: 'Descending', Limit: 8 }),
+            items({ IncludeItemTypes: 'Movie,Episode', Filters: 'IsResumable', SortBy: 'DatePlayed', SortOrder: 'Descending', Limit: 8, Fields: 'ProviderIds,SeriesId' }),
+            items({ IncludeItemTypes: 'Movie,Series', Filters: 'IsFavorite', SortBy: 'Random', Limit: 8 }),
             items({ IncludeItemTypes: 'Episode', Filters: 'IsPlayed', SortBy: 'DatePlayed', SortOrder: 'Descending', Limit: 40, Fields: 'SeriesId' }),
         ]);
-        const seriesIds = [...new Set(episodes.map((e) => e.SeriesId).filter(Boolean))].slice(0, 5);
+        const seriesIds = [...new Set([...episodes, ...resumable.filter((r) => r.SeriesId)].map((e) => e.SeriesId).filter(Boolean))].slice(0, 6);
         const series = seriesIds.length ? await items({ Ids: seriesIds.join(',') }) : [];
 
-        const out = { movies: new Set(), tv: new Set() };
-        for (const it of [...movies, ...favourites, ...series]) {
+        const out = { movies: new Set(), tv: new Set(), favMovies: new Set(), favTv: new Set() };
+        for (const it of favourites) {
+            const tmdb = it.ProviderIds && (it.ProviderIds.Tmdb || it.ProviderIds.tmdb);
+            if (!tmdb) continue;
+            (it.Type === 'Series' ? out.favTv : out.favMovies).add(tmdb);
+        }
+        for (const it of [...movies, ...resumable.filter((r) => r.Type === 'Movie'), ...series]) {
             const tmdb = it.ProviderIds && (it.ProviderIds.Tmdb || it.ProviderIds.tmdb);
             if (!tmdb) continue;
             (it.Type === 'Series' ? out.tv : out.movies).add(tmdb);
         }
-        return { movies: [...out.movies].join(','), tv: [...out.tv].join(',') };
+        return {
+            movies: [...out.movies].join(','),
+            tv: [...out.tv].join(','),
+            favMovies: [...out.favMovies].join(','),
+            favTv: [...out.favTv].join(','),
+        };
     }
 
     function forYouLoader() {
@@ -792,20 +811,59 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
             if (c && Date.now() - c.at < 30 * 60e3) return Promise.resolve(c.data);
         } catch (e) { /* ignore */ }
         return personalSeeds().then((seeds) => {
-            if (!seeds.movies && !seeds.tv) return { results: [] };
-            return call('SeerrBridge/ForYou', seeds).then((data) => {
+            if (!seeds.movies && !seeds.tv && !seeds.favMovies && !seeds.favTv) return { results: [] };
+            return call('SeerrBridge/ForYou', {
+                movies: [seeds.favMovies, seeds.movies].filter(Boolean).join(','),
+                tv: [seeds.favTv, seeds.tv].filter(Boolean).join(','),
+            }).then((data) => {
                 try { sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), data })); } catch (e) { /* quota */ }
                 return data;
             });
         });
     }
 
+    function forYouShelvesLoader(maxShelves) {
+        const limit = maxShelves || 5;
+        const key = 'sb-shelves-' + api().getCurrentUserId() + '-' + locale() + '-' + limit;
+        try {
+            const c = JSON.parse(sessionStorage.getItem(key) || 'null');
+            if (c && Date.now() - c.at < 20 * 60e3) return Promise.resolve(c.data);
+        } catch (e) { /* ignore */ }
+        return personalSeeds().then((seeds) => {
+            return call('SeerrBridge/ForYou/Shelves', Object.assign({ maxShelves: limit }, seeds)).then((data) => {
+                try { sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), data })); } catch (e) { /* quota */ }
+                return data;
+            });
+        }).catch(() => ({ shelves: [] }));
+    }
+
     // ------------------------------------------------------------------ page renderers
 
     const notInLibrary = (m) => m.status !== S.AVAILABLE;
 
+    function renderPersonalShelvesInto(container, maxShelves) {
+        const holder = h('div', { class: 'sb-personal-shelves' });
+        container.append(holder);
+        forYouShelvesLoader(maxShelves).then((data) => {
+            if (!holder.isConnected) return;
+            const shelves = (data && data.shelves) || [];
+            if (!shelves.length) return;
+            const nodes = shelves.map((s) => row(s.title, () => Promise.resolve({ results: s.results || [] }), { quiet: true }));
+            holder.replaceChildren(...nodes);
+        });
+    }
+
     function renderHome(add) {
-        if (cfg.forYou) add(row(t('recommended'), forYouLoader, { quiet: true }));
+        if (cfg.forYou) {
+            const holder = h('div', { class: 'sb-home-personal' });
+            add(holder);
+            forYouShelvesLoader(2).then((data) => {
+                if (!holder.isConnected) return;
+                const shelves = (data && data.shelves) || [];
+                if (!shelves.length) return;
+                holder.replaceChildren(...shelves.map((s) => row(s.title, () => Promise.resolve({ results: s.results || [] }), { quiet: true })));
+            });
+        }
         add(row(t('trending'), () => bridge('Discover/trending'), { filter: notInLibrary }));
         add(row(t('popularMovies'), () => bridge('Discover/movies'), { filter: notInLibrary }));
         add(row(t('popularSeries'), () => bridge('Discover/tv'), { filter: notInLibrary }));
@@ -936,7 +994,20 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
     // with header, back button and theming. On #/seerr we hide its message and render our content inside it.
 
     const HUB_ROUTE = 'seerr';
-    const hub = { timer: null, query: sessionStorage.getItem('sb-hub-q') || '', scope: 'mine', scopeUserChosen: false, take: 20, expanded: new Set(), seasonCache: new Map() };
+    const hub = {
+        timer: null,
+        query: sessionStorage.getItem('sb-hub-q') || '',
+        type: 'all',
+        provider: 0,
+        genre: 0,
+        tvGenre: 0,
+        sort: 'popularity',
+        scope: 'mine',
+        scopeUserChosen: false,
+        take: 20,
+        expanded: new Set(),
+        seasonCache: new Map(),
+    };
 
     function fmtBytes(n) {
         if (n == null) return '';
@@ -1003,47 +1074,160 @@ html.sb-modal-open, html.sb-modal-open body { overflow: hidden; }
                 h('span', { class: 'searchfields-icon material-icons search', 'aria-hidden': 'true' }),
                 h('div', { class: 'inputContainer flex-grow', style: 'margin-bottom:0' }, input))));
 
+        const filtersWrap = h('div', { class: 'padded-left padded-right sb-filters' });
+        add(filtersWrap);
+
         const results = h('div', { class: 'sb-hub-results' });
         add(results);
 
+        let filtersData = {
+            region: 'FR',
+            platforms: [
+                { id: 8, name: 'Netflix' },
+                { id: 350, name: 'Apple TV+' },
+                { id: 337, name: 'Disney+' },
+                { id: 119, name: 'Prime Video' },
+                { id: 1899, name: 'Max' },
+                { id: 381, name: 'Canal+' },
+                { id: 283, name: 'Crunchyroll' },
+            ],
+            genres: [],
+        };
+
         let timer = null;
         let seq = 0;
+
+        const hasActiveFilter = () => hub.type !== 'all' || hub.provider > 0 || hub.genre > 0 || hub.tvGenre > 0 || hub.sort !== 'popularity';
+
+        const paintFilters = () => {
+            if (!filtersWrap.isConnected) return;
+            const searching = !!input.value.trim();
+            filtersWrap.classList.toggle('hide', searching);
+            if (searching) return;
+
+            const pill = (label, active, onclick, cls) => h('button', {
+                type: 'button',
+                class: 'sb-pill' + (cls ? ' ' + cls : '') + (active ? ' active' : ''),
+                onclick,
+            }, label);
+
+            const typeRow = h('div', { class: 'sb-filter-row' },
+                h('div', { class: 'sb-filter-pills sb-type-pills' },
+                    pill(t('allTypes'), hub.type === 'all', () => { hub.type = 'all'; show(); }),
+                    pill(t('moviesOnly'), hub.type === 'movie', () => { hub.type = 'movie'; show(); }),
+                    pill(t('seriesOnly'), hub.type === 'tv', () => { hub.type = 'tv'; show(); })),
+                h('div', { class: 'sb-filter-pills sb-sort-pills' },
+                    pill(t('sortPopular'), hub.sort === 'popularity', () => { hub.sort = 'popularity'; show(); }),
+                    pill(t('sortRating'), hub.sort === 'rating', () => { hub.sort = 'rating'; show(); }),
+                    hasActiveFilter() ? h('button', {
+                        type: 'button',
+                        class: 'sb-pill sb-clear-filters',
+                        onclick: () => {
+                            hub.type = 'all'; hub.provider = 0; hub.genre = 0; hub.tvGenre = 0; hub.sort = 'popularity';
+                            show();
+                        },
+                    }, t('clearFilters')) : null));
+
+            const platformRow = h('div', { class: 'sb-filter-pills sb-platform-pills' },
+                pill(t('allPlatforms'), !hub.provider, () => { hub.provider = 0; show(); }),
+                ...filtersData.platforms.map((p) => pill(p.name, hub.provider === p.id, () => {
+                    hub.provider = hub.provider === p.id ? 0 : p.id;
+                    show();
+                })));
+
+            const genreRow = filtersData.genres.length
+                ? h('div', { class: 'sb-filter-pills sb-genre-pills' },
+                    pill(t('allGenres'), !hub.genre && !hub.tvGenre, () => { hub.genre = 0; hub.tvGenre = 0; show(); }),
+                    ...filtersData.genres.slice(0, 18).map((g) => {
+                        const isActive = (hub.genre > 0 && hub.genre === g.movieId) || (hub.tvGenre > 0 && hub.tvGenre === g.tvId) || (hub.genre === g.id && g.id > 0);
+                        return pill(g.name, isActive, () => {
+                            if (isActive) { hub.genre = 0; hub.tvGenre = 0; }
+                            else { hub.genre = g.movieId || 0; hub.tvGenre = g.tvId || 0; if (!hub.genre && !hub.tvGenre) hub.genre = g.id; }
+                            show();
+                        });
+                    }))
+                : null;
+
+            filtersWrap.replaceChildren(typeRow, platformRow, genreRow);
+        };
+
         const show = () => {
             const q = input.value.trim();
             hub.query = q;
             sessionStorage.setItem('sb-hub-q', q);
             const my = ++seq;
+            paintFilters();
             results.replaceChildren();
-            if (!q) {
-                if (cfg.forYou) results.append(row(t('recommended'), forYouLoader, { quiet: true }));
+
+            if (!q && !hasActiveFilter()) {
+                if (cfg.forYou) renderPersonalShelvesInto(results, 5);
                 results.append(
                     row(t('trending'), () => bridge('Discover/trending'), { filter: notInLibrary }),
                     row(t('popularMovies'), () => bridge('Discover/movies'), { filter: notInLibrary }),
                     row(t('popularSeries'), () => bridge('Discover/tv'), { filter: notInLibrary }),
+                    row(t('onPlatform', { name: 'Netflix' }), () => bridge('Browse', { mediaType: 'all', provider: 8, region: 'FR', page: 1 }, 15 * 60e3), { filter: notInLibrary, quiet: true }),
+                    row(t('onPlatform', { name: 'Apple TV+' }), () => bridge('Browse', { mediaType: 'all', provider: 350, region: 'FR', page: 1 }, 15 * 60e3), { filter: notInLibrary, quiet: true }),
+                    row(t('onPlatform', { name: 'Disney+' }), () => bridge('Browse', { mediaType: 'all', provider: 337, region: 'FR', page: 1 }, 15 * 60e3), { filter: notInLibrary, quiet: true }),
+                    row(t('onPlatform', { name: 'Canal+' }), () => bridge('Browse', { mediaType: 'all', provider: 381, region: 'FR', page: 1 }, 15 * 60e3), { filter: notInLibrary, quiet: true }),
                     row(t('comingSoon'), () => bridge('Discover/upcoming'), { quiet: true }));
                 return;
             }
+
+            const titleParts = [];
+            if (q) titleParts.push(t('resultsFor', { q }));
+            else {
+                const plat = filtersData.platforms.find((p) => p.id === hub.provider);
+                const gen = filtersData.genres.find((g) => (hub.genre > 0 && g.movieId === hub.genre) || (hub.tvGenre > 0 && g.tvId === hub.tvGenre));
+                if (plat) titleParts.push(plat.name);
+                if (gen) titleParts.push(gen.name);
+                if (hub.type === 'movie') titleParts.push(t('moviesOnly'));
+                else if (hub.type === 'tv') titleParts.push(t('seriesOnly'));
+                if (!titleParts.length) titleParts.push(hub.sort === 'rating' ? t('sortRating') : t('sortPopular'));
+            }
+
             const grid = layoutContainer(h('div', { class: 'itemsContainer vertical-wrap padded-left padded-right focuscontainer-x' }, placeholders(12, 'portrait')));
             const more = h('button', { type: 'button', class: 'emby-button raised sb-more hide' }, h('span', null, t('moreResults')));
             results.append(h('div', { class: 'verticalSection sb-section' },
-                h('h2', { class: 'sectionTitle sectionTitle-cards padded-left padded-right' }, t('resultsFor', { q })),
+                h('h2', { class: 'sectionTitle sectionTitle-cards padded-left padded-right' }, titleParts.join(' · ')),
                 grid, h('div', { class: 'padded-left padded-right' }, more)));
+
             let page = 1;
-            const load = (first) => Promise.all([bridge('Search', { query: q, page }, 2 * 60e3), refreshStorage(), refreshDownloads()]).then(([data]) => {
-                if (my !== seq) return;
-                const items = (data && data.results) || [];
-                const cards = items.map((m, index) => card(m, { index, shape: 'portrait' }));
-                if (first) grid.replaceChildren(...(cards.length ? cards : [h('div', { class: 'sb-note' }, t('noResults', { q }))]));
-                else grid.append(...cards);
-                more.classList.toggle('hide', !(data && data.totalPages > page));
-            }).catch((e) => { if (my === seq) grid.replaceChildren(h('div', { class: 'sb-note' }, t('seerrError', { msg: e.message }))); });
+            const load = (first) => {
+                const req = q
+                    ? bridge('Search', { query: q, page }, 2 * 60e3)
+                    : bridge('Browse', {
+                        mediaType: hub.type,
+                        genre: hub.genre || undefined,
+                        tvGenre: hub.tvGenre || undefined,
+                        provider: hub.provider || undefined,
+                        region: filtersData.region || 'FR',
+                        sort: hub.sort,
+                        page,
+                    }, 5 * 60e3);
+                Promise.all([req, refreshStorage(), refreshDownloads()]).then(([data]) => {
+                    if (my !== seq) return;
+                    const items = (data && data.results) || [];
+                    const cards = items.map((m, index) => card(m, { index, shape: 'portrait' }));
+                    const emptyMsg = q ? t('noResults', { q }) : t('noBrowseResults');
+                    if (first) grid.replaceChildren(...(cards.length ? cards : [h('div', { class: 'sb-note' }, emptyMsg)]));
+                    else grid.append(...cards);
+                    more.classList.toggle('hide', !(data && data.totalPages > page));
+                }).catch((e) => { if (my === seq) grid.replaceChildren(h('div', { class: 'sb-note' }, t('seerrError', { msg: e.message }))); });
+            };
             more.onclick = () => { page++; load(false); };
             load(true);
         };
+
+        bridge('Filters', null, 60 * 60e3).then((f) => {
+            if (f && (f.genres || f.platforms)) {
+                filtersData = f;
+                paintFilters();
+            }
+        }).catch(() => {});
+
         input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(show, SEARCH_DEBOUNCE_MS); });
         input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(timer); show(); } });
         show();
-        setTimeout(() => input.focus(), 50);
     }
 
     // ---- Requests tab: latest requests, status, download progress, speed and time left

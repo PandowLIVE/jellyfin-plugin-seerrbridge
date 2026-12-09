@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
@@ -161,6 +162,459 @@ public class SeerrBridgeController : ControllerBase
             var data = await _seerr.GetAsync($"{path}?page={Math.Max(1, page)}{Lq}", TimeSpan.FromMinutes(15), ct).ConfigureAwait(false);
             return Json(new { results = MapResults(data?["results"]) });
         });
+    }
+
+    private sealed record FilterGenreSpec(int MovieId, int TvId, string En, string Fr);
+
+    private static readonly FilterGenreSpec[] FallbackGenres =
+    {
+        new(28, 10759, "Action & Adventure", "Action & Aventure"),
+        new(878, 10765, "Sci-Fi & Fantasy", "Science-Fiction & Fantastique"),
+        new(53, 9648, "Thriller & Mystery", "Thriller & Mystère"),
+        new(35, 35, "Comedy", "Comédie"),
+        new(18, 18, "Drama", "Drame"),
+        new(16, 16, "Animation", "Animation"),
+        new(27, 27, "Horror", "Horreur"),
+        new(80, 80, "Crime", "Policier"),
+        new(10749, 10749, "Romance", "Romance"),
+        new(99, 99, "Documentary", "Documentaire"),
+        new(10751, 10751, "Family", "Familial"),
+    };
+
+    private static readonly (int Id, string Name)[] CuratedPlatforms =
+    {
+        (8, "Netflix"),
+        (350, "Apple TV+"),
+        (337, "Disney+"),
+        (119, "Prime Video"),
+        (1899, "Max"),
+        (381, "Canal+"),
+        (283, "Crunchyroll"),
+    };
+
+    /// <summary>Genres and streaming platforms for rich Netflix-style Discover browsing.</summary>
+    [HttpGet("Filters")]
+    [Authorize]
+    public Task<IActionResult> Filters(CancellationToken ct = default)
+    {
+        return Guard(async () =>
+        {
+            var langSuffix = UserLanguage is { } l ? "?language=" + Uri.EscapeDataString(l) : string.Empty;
+            var movieGenres = await SafeGetArrayAsync("genres/movie" + langSuffix, TimeSpan.FromHours(24), ct).ConfigureAwait(false);
+            var tvGenres = await SafeGetArrayAsync("genres/tv" + langSuffix, TimeSpan.FromHours(24), ct).ConfigureAwait(false);
+
+            var movieById = movieGenres.OfType<JsonObject>()
+                .Select(g => (Id: SeerrClient.Int(g["id"]) ?? 0, Name: SeerrClient.Str(g["name"]) ?? string.Empty))
+                .Where(g => g.Id > 0 && !string.IsNullOrEmpty(g.Name))
+                .ToDictionary(g => g.Id, g => g.Name);
+            var tvById = tvGenres.OfType<JsonObject>()
+                .Select(g => (Id: SeerrClient.Int(g["id"]) ?? 0, Name: SeerrClient.Str(g["name"]) ?? string.Empty))
+                .Where(g => g.Id > 0 && !string.IsNullOrEmpty(g.Name))
+                .ToDictionary(g => g.Id, g => g.Name);
+
+            var isFr = Texts.Pick(UserLanguage) == "fr";
+            var genres = new List<object>();
+            var usedMovie = new HashSet<int>();
+            var usedTv = new HashSet<int>();
+
+            foreach (var spec in FallbackGenres)
+            {
+                var name = (movieById.TryGetValue(spec.MovieId, out var mn) ? mn : null)
+                    ?? (tvById.TryGetValue(spec.TvId, out var tn) ? tn : null)
+                    ?? (isFr ? spec.Fr : spec.En);
+                usedMovie.Add(spec.MovieId);
+                usedTv.Add(spec.TvId);
+                genres.Add(new { id = spec.MovieId, name, movieId = spec.MovieId, tvId = spec.TvId });
+            }
+
+            foreach (var (id, name) in movieById)
+            {
+                if (usedMovie.Contains(id))
+                {
+                    continue;
+                }
+
+                usedMovie.Add(id);
+                var tvId = tvById.ContainsKey(id) ? id : 0;
+                if (tvId > 0)
+                {
+                    usedTv.Add(tvId);
+                }
+
+                genres.Add(new { id, name, movieId = id, tvId });
+            }
+
+            foreach (var (id, name) in tvById)
+            {
+                if (usedTv.Contains(id))
+                {
+                    continue;
+                }
+
+                genres.Add(new { id, name, movieId = 0, tvId = id });
+            }
+
+            return Json(new
+            {
+                region = "FR",
+                genres,
+                platforms = CuratedPlatforms.Select(p => new { id = p.Id, name = p.Name }),
+            });
+        });
+    }
+
+    /// <summary>Flexible catalog browse filtered by media type (all/movie/tv), genre, streaming platform, and sort.</summary>
+    [HttpGet("Browse")]
+    [Authorize]
+    public Task<IActionResult> Browse(
+        [FromQuery] string mediaType = "all",
+        [FromQuery] int? genre = null,
+        [FromQuery] int? tvGenre = null,
+        [FromQuery] int? provider = null,
+        [FromQuery] string region = "FR",
+        [FromQuery] string sort = "popularity",
+        [FromQuery] int page = 1,
+        CancellationToken ct = default)
+    {
+        return Guard(async () =>
+        {
+            page = Math.Clamp(page, 1, 50);
+            var safeRegion = string.IsNullOrWhiteSpace(region) ? "FR" : Uri.EscapeDataString(region.Trim().ToUpperInvariant());
+            var sortBy = string.Equals(sort, "rating", StringComparison.OrdinalIgnoreCase)
+                ? "vote_average.desc"
+                : "popularity.desc";
+
+            string BuildDiscoverQuery(string endpoint, int? gId)
+            {
+                var sb = new StringBuilder();
+                sb.Append(endpoint).Append("?page=").Append(page);
+                sb.Append("&sortBy=").Append(Uri.EscapeDataString(sortBy));
+                if (gId is > 0)
+                {
+                    sb.Append("&genre=").Append(gId.Value);
+                }
+
+                if (provider is > 0)
+                {
+                    sb.Append("&watchRegion=").Append(safeRegion);
+                    sb.Append("&watchProviders=").Append(provider.Value);
+                }
+
+                sb.Append(Lq);
+                return sb.ToString();
+            }
+
+            var mode = (mediaType ?? "all").Trim().ToLowerInvariant();
+            var wantMovie = mode is "all" or "movie" or "movies" && (genre is null or > 0 || tvGenre is null);
+            var wantTv = mode is "all" or "tv" or "series" && (tvGenre is null or > 0 || genre is null or > 0);
+            if (mode is "movie" or "movies")
+            {
+                wantMovie = true;
+                wantTv = false;
+            }
+            else if (mode is "tv" or "series")
+            {
+                wantMovie = false;
+                wantTv = true;
+            }
+            else if (genre is 0 && tvGenre is > 0)
+            {
+                wantMovie = false;
+                wantTv = true;
+            }
+            else if (genre is > 0 && tvGenre is 0)
+            {
+                wantMovie = true;
+                wantTv = false;
+            }
+
+            var ttl = TimeSpan.FromMinutes(10);
+            var movieTask = wantMovie
+                ? SafeGetAsync(BuildDiscoverQuery("discover/movies", genre is > 0 ? genre : null), ttl, ct)
+                : Task.FromResult<JsonNode?>(null);
+            var tvTask = wantTv
+                ? SafeGetAsync(BuildDiscoverQuery("discover/tv", (tvGenre is > 0 ? tvGenre : genre) is { } tg and > 0 ? tg : null), ttl, ct)
+                : Task.FromResult<JsonNode?>(null);
+
+            await Task.WhenAll(movieTask, tvTask).ConfigureAwait(false);
+
+            var movieCards = MapResults(movieTask.Result?["results"], "movie");
+            var tvCards = MapResults(tvTask.Result?["results"], "tv");
+            var combined = Interleave(movieCards, tvCards);
+            var totalPages = Math.Max(
+                SeerrClient.Int(movieTask.Result?["totalPages"]) ?? (movieCards.Count > 0 ? page : 1),
+                SeerrClient.Int(tvTask.Result?["totalPages"]) ?? (tvCards.Count > 0 ? page : 1));
+
+            return Json(new
+            {
+                results = combined,
+                page,
+                totalPages,
+            });
+        });
+    }
+
+    private sealed record TasteSeed(string Type, int Id, double Weight, bool IsRequest);
+
+    /// <summary>
+    /// Multi-signal Netflix-style recommendation shelves:
+    /// combines Jellyfin favorites, watch history, and user Seerr requests into
+    /// "Picked for you", "Because you liked / requested X", and top taste genre shelves.
+    /// </summary>
+    [HttpGet("ForYou/Shelves")]
+    [Authorize]
+    public Task<IActionResult> ForYouShelves(
+        [FromQuery] string? movies,
+        [FromQuery] string? tv,
+        [FromQuery] string? favMovies,
+        [FromQuery] string? favTv,
+        [FromQuery] int maxShelves = 5,
+        CancellationToken ct = default)
+    {
+        return Guard(async () =>
+        {
+            maxShelves = Math.Clamp(maxShelves, 1, 8);
+            var (jfId, jfName) = CurrentUser();
+            int? seerrUser = jfId.HasValue ? await _seerr.ResolveSeerrUserAsync(jfId.Value, jfName, ct).ConfigureAwait(false) : null;
+
+            var seedMap = new Dictionary<string, TasteSeed>(StringComparer.Ordinal);
+            void AddSeed(string t, int id, double weight, bool isReq)
+            {
+                if (id <= 0)
+                {
+                    return;
+                }
+
+                var key = t + ":" + id;
+                if (seedMap.TryGetValue(key, out var prev))
+                {
+                    seedMap[key] = new TasteSeed(t, id, Math.Max(prev.Weight, weight), prev.IsRequest || isReq);
+                }
+                else
+                {
+                    seedMap[key] = new TasteSeed(t, id, weight, isReq);
+                }
+            }
+
+            foreach (var id in ParseIds(favMovies))
+            {
+                AddSeed("movie", id, 3.0, false);
+            }
+
+            foreach (var id in ParseIds(favTv))
+            {
+                AddSeed("tv", id, 3.0, false);
+            }
+
+            foreach (var id in ParseIds(movies))
+            {
+                AddSeed("movie", id, 2.0, false);
+            }
+
+            foreach (var id in ParseIds(tv))
+            {
+                AddSeed("tv", id, 2.0, false);
+            }
+
+            if (seerrUser.HasValue)
+            {
+                var reqData = await SafeGetAsync($"request?take=30&filter=all&sort=added&sortDirection=desc&requestedBy={seerrUser.Value}", TimeSpan.FromMinutes(5), ct).ConfigureAwait(false);
+                foreach (var r in (reqData?["results"] as JsonArray ?? new JsonArray()).OfType<JsonObject>())
+                {
+                    var media = r["media"];
+                    var t = SeerrClient.Str(media?["mediaType"]) ?? SeerrClient.Str(r["type"]);
+                    var tid = SeerrClient.Int(media?["tmdbId"]) ?? 0;
+                    if (t is "movie" or "tv" && tid > 0)
+                    {
+                        AddSeed(t, tid, 2.5, true);
+                    }
+                }
+            }
+
+            var topSeeds = seedMap.Values.OrderByDescending(s => s.Weight).Take(10).ToList();
+            if (topSeeds.Count == 0)
+            {
+                return Json(new { shelves = Array.Empty<object>(), topGenres = Array.Empty<object>() });
+            }
+
+            var seedDataTasks = topSeeds.Select(async s =>
+            {
+                var detailsTask = SafeGetAsync(WithLang($"{s.Type}/{s.Id}"), TimeSpan.FromHours(6), ct);
+                var recsTask = RecommendationsForSafe(s.Type, s.Id, ct);
+                await Task.WhenAll(detailsTask, recsTask).ConfigureAwait(false);
+                var title = SeerrClient.Str(s.Type == "movie" ? detailsTask.Result?["title"] : detailsTask.Result?["name"]);
+                var genres = (detailsTask.Result?["genres"] as JsonArray ?? new JsonArray())
+                    .OfType<JsonObject>()
+                    .Select(g => (Id: SeerrClient.Int(g["id"]) ?? 0, Name: SeerrClient.Str(g["name"]) ?? string.Empty))
+                    .Where(g => g.Id > 0 && !string.IsNullOrEmpty(g.Name))
+                    .ToList();
+                return (Seed: s, Title: title, Genres: genres, Recs: recsTask.Result);
+            }).ToList();
+
+            var loaded = await Task.WhenAll(seedDataTasks).ConfigureAwait(false);
+            var seedKeys = seedMap.Keys.ToHashSet(StringComparer.Ordinal);
+
+            // 1. Weighted aggregation + multi-seed co-occurrence bonus for "Picked for you".
+            var scores = new Dictionary<string, (MediaCard Card, double Score, int Hits)>(StringComparer.Ordinal);
+            var genreWeights = new Dictionary<int, (string Name, double Weight, int MovieHits, int TvHits)>();
+
+            foreach (var entry in loaded)
+            {
+                foreach (var (gid, gname) in entry.Genres)
+                {
+                    var gw = genreWeights.TryGetValue(gid, out var prevG)
+                        ? (prevG.Name, prevG.Weight + entry.Seed.Weight, prevG.MovieHits + (entry.Seed.Type == "movie" ? 1 : 0), prevG.TvHits + (entry.Seed.Type == "tv" ? 1 : 0))
+                        : (gname, entry.Seed.Weight, entry.Seed.Type == "movie" ? 1 : 0, entry.Seed.Type == "tv" ? 1 : 0);
+                    genreWeights[gid] = gw;
+                }
+
+                for (var i = 0; i < entry.Recs.Count; i++)
+                {
+                    var card = entry.Recs[i];
+                    var key = card.MediaType + ":" + card.Id;
+                    if (seedKeys.Contains(key) || card.Status is 5 or 2 or 3)
+                    {
+                        continue;
+                    }
+
+                    var rankWeight = entry.Seed.Weight * (1.0 + ((20.0 - Math.Min(i, 19)) / 20.0)) + ((card.Rating ?? 0) / 15.0);
+                    if (scores.TryGetValue(key, out var prev))
+                    {
+                        scores[key] = (prev.Card, prev.Score + rankWeight + 1.5, prev.Hits + 1);
+                    }
+                    else
+                    {
+                        scores[key] = (card, rankWeight, 1);
+                    }
+                }
+            }
+
+            var shelves = new List<object>();
+            var picked = scores.Values
+                .OrderByDescending(v => v.Score)
+                .Take(24)
+                .Select(v => v.Card)
+                .ToList();
+            if (picked.Count > 0)
+            {
+                shelves.Add(new { id = "picked", title = L("picked_for_you"), results = picked });
+            }
+
+            // 2. Top "Because you liked / requested X" shelves (up to 1 movie + 1 series).
+            var pickedBecause = new List<(TasteSeed Seed, string Title, List<MediaCard> Filtered)>();
+            foreach (var wantType in new[] { "movie", "tv" })
+            {
+                var best = loaded
+                    .Where(x => x.Seed.Type == wantType && !string.IsNullOrWhiteSpace(x.Title))
+                    .Select(x => (
+                        x.Seed,
+                        Title: x.Title!,
+                        Filtered: x.Recs.Where(c => !seedKeys.Contains(c.MediaType + ":" + c.Id) && c.Status is not (5 or 2 or 3)).Take(20).ToList()))
+                    .Where(x => x.Filtered.Count >= 6)
+                    .OrderByDescending(x => x.Seed.Weight)
+                    .FirstOrDefault();
+                if (best.Title is not null)
+                {
+                    pickedBecause.Add(best);
+                }
+            }
+
+            foreach (var b in pickedBecause)
+            {
+                if (shelves.Count >= maxShelves)
+                {
+                    break;
+                }
+
+                var heading = b.Seed.IsRequest ? L("because_requested", b.Title) : L("because_watched", b.Title);
+                shelves.Add(new { id = $"because:{b.Seed.Type}:{b.Seed.Id}", title = heading, results = b.Filtered });
+            }
+
+            // 3. Top taste genre shelves (remaining slots up to maxShelves).
+            var topGenres = genreWeights
+                .OrderByDescending(kv => kv.Value.Weight)
+                .Take(3)
+                .Select(kv => new { id = kv.Key, name = kv.Value.Name, preferTv = kv.Value.TvHits > kv.Value.MovieHits })
+                .ToList();
+
+            var genreResults = await Task.WhenAll(topGenres.Select(async g =>
+            {
+                var endpoint = g.preferTv ? "discover/tv" : "discover/movies";
+                var node = await SafeGetAsync($"{endpoint}?page=1&sortBy=popularity.desc&genre={g.id}{Lq}", TimeSpan.FromMinutes(15), ct).ConfigureAwait(false);
+                var cards = MapResults(node?["results"], g.preferTv ? "tv" : "movie")
+                    .Where(c => !seedKeys.Contains(c.MediaType + ":" + c.Id) && c.Status is not (5 or 2 or 3))
+                    .Take(20)
+                    .ToList();
+                return (Genre: g, Cards: cards);
+            })).ConfigureAwait(false);
+
+            foreach (var g in genreResults)
+            {
+                if (shelves.Count >= maxShelves)
+                {
+                    break;
+                }
+
+                if (g.Cards.Count >= 4)
+                {
+                    shelves.Add(new { id = $"genre:{g.Genre.id}", title = L("top_genre_for_you", g.Genre.name), results = g.Cards });
+                }
+            }
+
+            return Json(new
+            {
+                shelves,
+                topGenres = topGenres.Select(g => new { g.id, g.name }),
+            });
+        });
+    }
+
+    private async Task<JsonNode?> SafeGetAsync(string path, TimeSpan? ttl, CancellationToken ct)
+    {
+        try
+        {
+            return await _seerr.GetAsync(path, ttl, ct).ConfigureAwait(false);
+        }
+        catch (SeerrException ex)
+        {
+            _logger.LogDebug("Seerr Bridge: optional query {Path} failed: {Message}", path, ex.Message);
+            return null;
+        }
+    }
+
+    private async Task<JsonArray> SafeGetArrayAsync(string path, TimeSpan? ttl, CancellationToken ct) =>
+        await SafeGetAsync(path, ttl, ct).ConfigureAwait(false) as JsonArray ?? new JsonArray();
+
+    private async Task<List<MediaCard>> RecommendationsForSafe(string type, int tmdbId, CancellationToken ct)
+    {
+        try
+        {
+            return await RecommendationsFor(type, tmdbId, ct).ConfigureAwait(false);
+        }
+        catch (SeerrException)
+        {
+            return new List<MediaCard>();
+        }
+    }
+
+    private static List<MediaCard> Interleave(List<MediaCard> a, List<MediaCard> b)
+    {
+        var list = new List<MediaCard>(a.Count + b.Count);
+        var max = Math.Max(a.Count, b.Count);
+        for (var i = 0; i < max; i++)
+        {
+            if (i < a.Count)
+            {
+                list.Add(a[i]);
+            }
+
+            if (i < b.Count)
+            {
+                list.Add(b[i]);
+            }
+        }
+
+        return list;
     }
 
     /// <summary>"More like this" for a TMDB movie/show.</summary>

@@ -52,6 +52,10 @@ public static class Texts
             ["media_deleted"] = "“{0}” deleted: {1:0.#} GB freed.",
             ["media_deleted_dl"] = "“{0}” deleted: {1:0.#} GB freed, {2} download(s) cancelled.",
             ["media_removed"] = "“{0}” removed from your requests.",
+            ["picked_for_you"] = "Picked for you",
+            ["because_watched"] = "Because you liked “{0}”",
+            ["because_requested"] = "Because you requested “{0}”",
+            ["top_genre_for_you"] = "{0} picked for you",
         },
         ["fr"] = new()
         {
@@ -92,6 +96,10 @@ public static class Texts
             ["media_deleted"] = "« {0} » supprimé : {1:0.#} Go libérés.",
             ["media_deleted_dl"] = "« {0} » supprimé : {1:0.#} Go libérés, {2} téléchargement(s) annulé(s).",
             ["media_removed"] = "« {0} » retiré de vos demandes.",
+            ["picked_for_you"] = "Sélectionné pour vous",
+            ["because_watched"] = "Parce que vous avez aimé « {0} »",
+            ["because_requested"] = "Parce que vous avez demandé « {0} »",
+            ["top_genre_for_you"] = "{0} pour vous",
         },
     };
 
