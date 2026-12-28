@@ -71,6 +71,7 @@ public sealed class SeerrClient
     private Dictionary<string, int> _userMap = new();
     private Dictionary<int, long> _userPermissions = new();
     private DateTime _userMapExpires = DateTime.MinValue;
+    private readonly ConcurrentDictionary<Guid, DateTime> _importAttempted = new();
 
     public SeerrClient(IHttpClientFactory httpClientFactory, ILogger<SeerrClient> logger)
     {
@@ -179,21 +180,122 @@ public sealed class SeerrClient
     {
         await EnsureUsersLoadedAsync(ct).ConfigureAwait(false);
 
-        if (_userMap.TryGetValue("jf:" + jellyfinUserId.ToString("N"), out var id))
+        if (TryLookupUser(jellyfinUserId, jellyfinUsername, out var id))
         {
             return id;
         }
 
-        if (!string.IsNullOrEmpty(jellyfinUsername)
-            && _userMap.TryGetValue("name:" + jellyfinUsername.ToLowerInvariant(), out id))
+        // User wasn't in the cached map: refresh once and, if still missing, auto-import them into Seerr
+        // so requests are always attributed to the actual requesting user instead of falling back to the admin.
+        await _userLock.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            return id;
+            if (TryLookupUser(jellyfinUserId, jellyfinUsername, out id))
+            {
+                return id;
+            }
+
+            _userMap = await LoadUserMapAsync(ct).ConfigureAwait(false);
+            _userMapExpires = DateTime.UtcNow + UserMapTtl;
+            if (TryLookupUser(jellyfinUserId, jellyfinUsername, out id))
+            {
+                return id;
+            }
+
+            if (_importAttempted.TryGetValue(jellyfinUserId, out var retryAfter) && retryAfter > DateTime.UtcNow)
+            {
+                return null;
+            }
+
+            _importAttempted[jellyfinUserId] = DateTime.UtcNow + TimeSpan.FromMinutes(2);
+            var jfIdStr = jellyfinUserId.ToString("N");
+            try
+            {
+                var body = new JsonObject
+                {
+                    ["jellyfinUserIds"] = new JsonArray(jfIdStr),
+                };
+                await PostAsync("user/import-from-jellyfin", body, null, ct).ConfigureAwait(false);
+                _userMap = await LoadUserMapAsync(ct).ConfigureAwait(false);
+                _userMapExpires = DateTime.UtcNow + UserMapTtl;
+                if (TryLookupUser(jellyfinUserId, jellyfinUsername, out id))
+                {
+                    _logger.LogInformation("Seerr Bridge: auto-imported Jellyfin user {Username} ({JellyfinId}) into Seerr as user #{SeerrId}", jellyfinUsername, jfIdStr, id);
+                    return id;
+                }
+            }
+            catch (SeerrException ex)
+            {
+                _logger.LogWarning("Seerr Bridge: failed to auto-import Jellyfin user {Username} ({JellyfinId}) into Seerr: {Message}", jellyfinUsername, jfIdStr, ex.Message);
+            }
+        }
+        finally
+        {
+            _userLock.Release();
         }
 
         return null;
     }
 
+    private bool TryLookupUser(Guid jellyfinUserId, string? jellyfinUsername, out int id)
+    {
+        if (_userMap.TryGetValue("jf:" + jellyfinUserId.ToString("N"), out id))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrEmpty(jellyfinUsername)
+            && _userMap.TryGetValue("name:" + jellyfinUsername.ToLowerInvariant(), out id))
+        {
+            return true;
+        }
+
+        id = 0;
+        return false;
+    }
+
     public int MappedUserCount => _userMap.Count(kv => kv.Key.StartsWith("jf:", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Ensures every provided Jellyfin user exists in Seerr by importing any missing ones via Seerr's
+    /// /api/v1/user/import-from-jellyfin endpoint and refreshing the local user map.
+    /// </summary>
+    public async Task<(int Imported, int TotalMapped)> SyncJellyfinUsersAsync(IEnumerable<Guid> jellyfinUserIds, CancellationToken ct)
+    {
+        var ids = jellyfinUserIds.Where(g => g != Guid.Empty).Distinct().ToList();
+        await _userLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            _userMap = await LoadUserMapAsync(ct).ConfigureAwait(false);
+            _userMapExpires = DateTime.UtcNow + UserMapTtl;
+
+            var missing = ids
+                .Select(g => g.ToString("N"))
+                .Where(hex => !_userMap.ContainsKey("jf:" + hex))
+                .ToList();
+
+            if (missing.Count == 0)
+            {
+                return (0, MappedUserCount);
+            }
+
+            var body = new JsonObject
+            {
+                ["jellyfinUserIds"] = new JsonArray(missing.Select(hex => (JsonNode)hex).ToArray()),
+            };
+            var created = await PostAsync("user/import-from-jellyfin", body, null, ct).ConfigureAwait(false) as JsonArray;
+            var importedCount = created?.Count ?? missing.Count;
+
+            _userMap = await LoadUserMapAsync(ct).ConfigureAwait(false);
+            _userMapExpires = DateTime.UtcNow + UserMapTtl;
+            _logger.LogInformation("Seerr Bridge: synced {Imported} new Jellyfin user(s) into Seerr ({Total} mapped)", importedCount, MappedUserCount);
+            return (importedCount, MappedUserCount);
+        }
+        finally
+        {
+            _userLock.Release();
+        }
+    }
 
     /// <summary>
     /// Resolves the default non-4K Radarr ("radarr") or Sonarr ("sonarr") server configured in Seerr,

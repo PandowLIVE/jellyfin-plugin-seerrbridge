@@ -54,6 +54,9 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Gets or sets whether Jellyfin users without a linked Seerr account may request (as the API key owner).</summary>
     public bool AllowUnmappedUsers { get; set; }
 
+    /// <summary>Gets or sets the shared secret token for incoming webhooks (e.g. Wizarr user_joined -> SyncUsers).</summary>
+    public string WebhookSecret { get; set; } = string.Empty;
+
     public bool EnableHomeRows { get; set; } = true;
 
     public bool EnablePersonalRecommendations { get; set; } = true;

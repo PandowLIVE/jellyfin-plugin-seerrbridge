@@ -987,6 +987,41 @@ public class SeerrBridgeController : ControllerBase
         return created;
     }
 
+    /// <summary>
+    /// Webhook endpoint for external invite apps (e.g. Wizarr user_joined notification).
+    /// Validates the shared WebhookSecret and imports any newly created Jellyfin users into Seerr.
+    /// </summary>
+    [HttpPost("Webhook/SyncUsers")]
+    [AllowAnonymous]
+    public Task<IActionResult> WebhookSyncUsers([FromQuery] string? token = null, CancellationToken ct = default)
+    {
+        return Guard(async () =>
+        {
+            var expected = Config.WebhookSecret?.Trim();
+            if (string.IsNullOrEmpty(expected))
+            {
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "WebhookSecret is not configured." });
+            }
+
+            var provided = !string.IsNullOrWhiteSpace(token)
+                ? token.Trim()
+                : Request.Headers["X-SeerrBridge-Webhook-Token"].ToString().Trim();
+
+            var expectedBytes = Encoding.UTF8.GetBytes(expected);
+            var providedBytes = Encoding.UTF8.GetBytes(provided);
+            if (providedBytes.Length != expectedBytes.Length
+                || !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(providedBytes, expectedBytes))
+            {
+                return Unauthorized(new { message = "Invalid webhook token." });
+            }
+
+            var allIds = _userManager.GetUsersIds().ToList();
+            var (imported, totalMapped) = await _seerr.SyncJellyfinUsersAsync(allIds, ct).ConfigureAwait(false);
+            _logger.LogInformation("Seerr Bridge: Wizarr/webhook SyncUsers completed (imported={Imported}, mapped={Mapped})", imported, totalMapped);
+            return Json(new { ok = true, imported, totalMapped });
+        });
+    }
+
     /// <summary>Admin: checks the connection and lists quality profiles for the settings page.</summary>
     [HttpGet("Admin/Test")]
     [Authorize(Policy = "RequiresElevation")]
